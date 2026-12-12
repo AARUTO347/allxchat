@@ -4,24 +4,16 @@
 // Requires VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY server env (generated pair).
 // Returns 501 JSON when unconfigured (honest BLOCKED state).
 
-let webpush = null;
-async function loadWebPush() {
-  if (!webpush) {
-    const mod = await import('web-push');
-    webpush = mod.default || mod;
-  }
-  return webpush;
-}
+import webpush from 'web-push';
 
 const RTDB_URL = 'https://allxchat-12a8b-default-rtdb.asia-southeast1.firebasedatabase.app';
 const FIREBASE_WEB_API_KEY = 'AIzaSyAxuFQi5bSJ-viRUMGmmz9L1jUoEd3MpKw';
 
-async function ensureVapid() {
+function ensureVapid() {
   const pub = process.env.VAPID_PUBLIC_KEY;
   const priv = process.env.VAPID_PRIVATE_KEY;
   if (!pub || !priv) return false;
-  const wp = await loadWebPush();
-  wp.setVapidDetails('https://allxchat.netlify.app', pub, priv);
+  webpush.setVapidDetails('https://allxchat.netlify.app', pub, priv);
   return true;
 }
 
@@ -60,8 +52,8 @@ async function rtdbGet(path, token) {
   return res.json();
 }
 
-exports.handler = async () => {
-  if (!(await ensureVapid())) {
+export const handler = async () => {
+  if (!ensureVapid()) {
     return {
       statusCode: 501,
       headers: { 'Content-Type': 'application/json' },
@@ -100,8 +92,7 @@ exports.handler = async () => {
         for (const sub of Object.values(subs)) {
           if (!sub?.endpoint || !sub?.p256dh || !sub?.auth) continue;
           try {
-            const wp = await loadWebPush();
-            await wp.sendNotification(
+            await webpush.sendNotification(
               { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
               JSON.stringify({
                 title: 'ALLXCHAT',
