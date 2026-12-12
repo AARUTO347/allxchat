@@ -85,6 +85,18 @@ check('calls: type enum (voice/video)',
   typeof calls?.type?.['.validate'] === 'string' && calls.type['.validate'].includes("'video'"));
 check('calls: status enum',
   typeof calls?.status?.['.validate'] === 'string' && calls.status['.validate'].includes("'ringing'"));
+check('calls: status enum includes busy',
+  typeof calls?.status?.['.validate'] === 'string' && calls.status['.validate'].includes("'busy'"));
+check('calls: status enum includes cancelled',
+  typeof calls?.status?.['.validate'] === 'string' && calls.status['.validate'].includes("'cancelled'"));
+
+const incoming = rules?.incomingCalls?.$uid;
+check('incomingCalls: read is owner-only',
+  typeof incoming?.['.read'] === 'string' && incoming['.read'].includes('auth.uid == $uid'));
+check('incomingCalls: write requires caller is participant',
+  typeof incoming?.$callId?.['.write'] === 'string' && incoming.$callId['.write'].includes('participantIds'));
+check('messages: non-senders cannot change content',
+  typeof mid?.['.validate'] === 'string' && mid['.validate'].includes("newData.child('content').val() == data.child('content').val()"));
 
 if (failures === 0) console.log('\nAll database rules invariants PASS');
 else {

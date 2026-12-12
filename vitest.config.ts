@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    exclude: ['**/node_modules/**', '**/AUTAI_ZEN_AOD_2.0/**'],
+    include: ['src/**/*.test.{ts,tsx}'],
+    exclude: ['**/node_modules/**', '**/dist/**', '**/dist-pages/**'],
+    setupFiles: ['./src/test-setup.ts'],
   },
 });

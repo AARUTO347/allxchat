@@ -14,6 +14,7 @@ export function VerifyEmailPage() {
   const session = useAuthStore((state) => state.session);
   const [cooldown, setCooldown] = useState(0);
   const [sending, setSending] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     if (session?.emailVerified) navigate('/chat', { replace: true });
@@ -24,6 +25,28 @@ export function VerifyEmailPage() {
     const timer = window.setInterval(() => setCooldown((value) => Math.max(0, value - 1)), 1000);
     return () => window.clearInterval(timer);
   }, [cooldown]);
+
+  const checkVerified = async () => {
+    if (!session) {
+      toast.error('Please sign in again, then verify from your inbox.');
+      return;
+    }
+    setChecking(true);
+    try {
+      await session.reload();
+      if (session.emailVerified) {
+        useAuthStore.setState({ session });
+        toast.success('Email verified.');
+        navigate('/chat', { replace: true });
+      } else {
+        toast.error('Not verified yet. Open the link in your inbox, then try again.');
+      }
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'Unable to check verification status.'));
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const resend = async () => {
     if (!email) {
@@ -82,6 +105,15 @@ export function VerifyEmailPage() {
           ) : null}
           . Open it to activate your account.
         </p>
+        <button
+          type="button"
+          onClick={checkVerified}
+          disabled={checking || !session}
+          className="btn-primary mt-5 w-full"
+        >
+          {checking ? <Spinner size={16} /> : <MailCheck size={16} />}
+          I&apos;ve verified — continue
+        </button>
         <button
           type="button"
           onClick={resend}

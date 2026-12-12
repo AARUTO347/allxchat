@@ -1,11 +1,11 @@
 import { getErrorMessage } from './errors';
+import { getAuthInstance } from './firebase';
 
 export interface GroqMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
 }
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const MODEL = 'openai/gpt-oss-120b';
 const FUNCTION_URLS = [
   '/.netlify/functions/groq',
@@ -13,12 +13,18 @@ const FUNCTION_URLS = [
   'https://allxchat.netlify.app/.netlify/functions/groq',
 ];
 
-function devKey(): string | null {
-  return (import.meta.env.VITE_GROQ_API_KEY as string | undefined) || null;
+export function isGroqConfigured(): boolean {
+  // Production and local dev both go through the serverless proxy
+  // (key lives only in server env). Local dev: run `netlify dev`.
+  return true;
 }
 
-export function isGroqConfigured(): boolean {
-  return Boolean(devKey()) || true; // Production path uses the serverless proxy.
+async function currentIdToken(): Promise<string | null> {
+  try {
+    return (await getAuthInstance().currentUser?.getIdToken()) || null;
+  } catch {
+    return null;
+  }
 }
 
 async function requestUpstream(
@@ -32,6 +38,7 @@ async function requestUpstream(
     model: MODEL,
     temperature: 0.7,
     max_tokens: stream ? 2048 : 1024,
+    idToken: await currentIdToken(),
   });
   const headers = { 'Content-Type': 'application/json' };
 
@@ -48,28 +55,6 @@ async function requestUpstream(
       if ((error as { name?: string })?.name === 'AbortError') throw error;
       continue;
     }
-  }
-
-  // Local development only (tree-shaken from production builds): the Netlify
-  // proxy 404s under `vite dev`, so call Groq directly with the dev key.
-  if (import.meta.env.DEV) {
-    const key = devKey();
-    if (!key) throw new Error('Groq API key is not set. Add VITE_GROQ_API_KEY and redeploy.');
-    return fetch(GROQ_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        messages,
-        temperature: 0.7,
-        max_tokens: stream ? 2048 : 1024,
-        stream,
-      }),
-      signal,
-    });
   }
 
   throw new Error('Unable to reach the AI service.');

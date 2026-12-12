@@ -102,6 +102,7 @@ export function MessageInput({
 }: MessageInputProps) {
   const [text, setText] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -242,7 +243,9 @@ export function MessageInput({
         }
         const extension =
           blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
-        const file = new File([blob], `voice-note.${extension}`, { type: blob.type });
+        const file = new File([blob], `voice-note.${extension}`, {
+          type: blob.type.split(';')[0].trim() || 'audio/webm',
+        });
         acceptFile(file);
         if (mountedRef.current) {
           setRecording(false);
@@ -406,7 +409,10 @@ export function MessageInput({
         const validation = validateFile(pendingFile);
         if (typeof validation === 'string') throw new Error(validation);
         validatedFile = validation;
-        uploaded = await uploadAttachment(pendingFile, conversation.id, profile.id);
+        setUploadPercent(0);
+        uploaded = await uploadAttachment(pendingFile, conversation.id, profile.id, (pct) =>
+          setUploadPercent(pct),
+        );
       }
 
       const clientId = generateId();
@@ -569,7 +575,13 @@ export function MessageInput({
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               onBlur={stopTyping}
-              placeholder={uploading ? 'Uploading attachment…' : 'Type a message'}
+              placeholder={
+                uploading
+                  ? uploadPercent !== null
+                    ? `Uploading attachment… ${uploadPercent}%`
+                    : 'Uploading attachment…'
+                  : 'Type a message'
+              }
               aria-label="Message"
               className="scrollbar-thin block max-h-[132px] min-h-[44px] w-full resize-none rounded-2xl border-0 bg-white py-3 pl-4 pr-12 text-[15px] leading-5 text-[#111b21] placeholder:text-[#8696a0] focus:outline-none focus:ring-2 focus:ring-brand-600/15 dark:bg-[#2a3942] dark:text-[#e9edef] dark:placeholder:text-[#8696a0]"
               disabled={uploading}

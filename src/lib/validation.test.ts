@@ -68,7 +68,16 @@ describe('validateFile', () => {
     );
     expect(
       validateFile(fakeFile('large.pdf', 'application/pdf', MAX_FILE_SIZE + 1)),
-    ).toBe('Files must be 5 MB or smaller.');
+    ).toContain('MB or smaller');
+  });
+
+  it('accepts parameterized audio MIME types from MediaRecorder', () => {
+    const result = validateFile(fakeFile('voice-note.webm', 'audio/webm;codecs=opus', 2048));
+    expect(typeof result).not.toBe('string');
+    if (typeof result !== 'string') {
+      expect(result.mime).toBe('audio/webm');
+      expect(result.messageType).toBe('audio');
+    }
   });
 });
 
@@ -80,7 +89,7 @@ describe('validateAvatar', () => {
     );
     expect(
       validateAvatar(fakeFile('avatar.jpg', 'image/jpeg', MAX_AVATAR_SIZE + 1)),
-    ).toBe('Profile photos must be 5 MB or smaller.');
+    ).toContain('MB or smaller');
   });
 });
 

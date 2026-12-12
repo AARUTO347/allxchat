@@ -34,13 +34,31 @@ export function useMessages(conversationId: string | null): {
       try {
         const messages = await fetchMessages(conversation);
         if (!mountedRef.current || request !== requestRef.current) return;
-        const pending = (useChatStore.getState().messages[conversation] || []).filter(
-          (message) => message.pending || message.failed,
-        );
+        const existing = useChatStore.getState().messages[conversation] || [];
+        const pending = existing.filter((message) => message.pending || message.failed);
+        // Merge the fresh latest page into already-loaded history instead of
+        // replacing it, so pages loaded via loadOlder survive live bumps.
+        const byId = new Map(existing.map((m) => [m.id, m]));
+        messages.forEach((m) => byId.set(m.id, m));
+        const fetchedIds = new Set(messages.map((m) => m.id));
+        const merged = [...byId.values()]
+          .filter((m) => !m.pending && !m.failed)
+          .sort(
+            (a, b) =>
+              new Date(a.created_at).getTime() - new Date(b.created_at).getTime() ||
+              a.id.localeCompare(b.id),
+          );
+        const hadOlderPages =
+          merged.length > messages.length &&
+          messages.length > 0 &&
+          merged.some(
+            (m) => !fetchedIds.has(m.id) && m.created_at < messages[0].created_at,
+          );
+        const prevHasMore = useChatStore.getState().hasMore[conversation];
         useChatStore.getState().setMessages(
           conversation,
-          [...messages, ...pending],
-          messages.length >= MESSAGE_PAGE_SIZE,
+          [...merged, ...pending.filter((m) => !fetchedIds.has(m.id))],
+          hadOlderPages ? (prevHasMore ?? true) : messages.length >= MESSAGE_PAGE_SIZE,
         );
       } catch (error) {
         if (!mountedRef.current || request !== requestRef.current) return;

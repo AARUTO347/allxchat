@@ -17,7 +17,7 @@ import {
 import { useSignedUrl } from '../../hooks/useSignedUrl';
 import { Avatar } from '../ui/Avatar';
 import { FileViewerModal } from './FileViewerModal';
-import { getAttachmentDownloadUrl } from '../../lib/storage';
+import { downloadAttachment } from '../../lib/storage';
 import { formatMessageTime } from '../../lib/time';
 import { cn, formatFileSize } from '../../lib/utils';
 import type { ChatMessage, DeliveryState, Profile } from '../../types/chat';
@@ -185,17 +185,7 @@ function FileAttachment({ message }: { message: ChatMessage }) {
     if (!message.file_path) return;
     setDownloading(true);
     try {
-      const url = await getAttachmentDownloadUrl(
-        message.file_path,
-        message.file_name || 'attachment',
-      );
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = message.file_name || 'attachment';
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      await downloadAttachment(message.file_path, message.file_name || 'attachment');
     } catch {
       toast.error('Unable to download this file.');
     } finally {

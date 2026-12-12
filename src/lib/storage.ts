@@ -46,11 +46,14 @@ async function postJson(urls: string[], body: unknown): Promise<Record<string, u
       if (!isJsonResponse(res)) continue; // SPA fallback answered (no function on this host)
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok) {
-        throw new Error(String(data.error || `Request failed (${res.status})`));
+        const err = new Error(String(data.error || `Request failed (${res.status})`)) as Error & { terminal?: boolean };
+        if (res.status >= 400 && res.status < 500) err.terminal = true;
+        throw err;
       }
       return data;
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError') throw error;
+      if ((error as { terminal?: boolean })?.terminal) throw error;
       lastError = error as Error;
       continue;
     }
@@ -93,7 +96,7 @@ export async function uploadAttachment(
     conversationId,
     fileName: file.name,
     fileSize: file.size,
-    mime: file.type || 'application/octet-stream',
+    mime: file.type.split(';')[0].trim() || 'application/octet-stream',
   });
 
   const uploadUrl = String(sign.uploadUrl);
@@ -107,7 +110,8 @@ export async function uploadAttachment(
     xhr.open('POST', uploadUrl, true);
     xhr.setRequestHeader('Authorization', uploadAuthToken);
     xhr.setRequestHeader('X-Bz-File-Name', encodeURIComponent(objectKey));
-    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    xhr.setRequestHeader('Content-Type', file.type.split(';')[0].trim() || 'application/octet-stream');
+    xhr.timeout = 5 * 60 * 1000;
     xhr.setRequestHeader('X-Bz-Content-Sha1', sha1);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && onProgress) {
@@ -116,8 +120,18 @@ export async function uploadAttachment(
     };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else reject(new Error(`Upload failed (${xhr.status}).`));
+      else {
+        let detail = `Upload failed (${xhr.status}).`;
+        try {
+          const parsed = JSON.parse(xhr.responseText || '{}') as { message?: string; code?: string };
+          if (parsed.message) detail = `Upload failed (${xhr.status}): ${parsed.message}`;
+        } catch {
+          // keep generic detail
+        }
+        reject(new Error(detail));
+      }
     };
+    xhr.ontimeout = () => reject(new Error('Upload timed out. Check your connection and try again.'));
     xhr.onerror = () => reject(new Error('Network error during upload.'));
     xhr.onabort = () => reject(new Error('Upload aborted.'));
     xhr.send(file);
@@ -126,33 +140,70 @@ export async function uploadAttachment(
   return { path: `b2:${String(sign.bucketName)}:${objectKey}`, validated };
 }
 
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const signedUrlInflight = new Map<string, Promise<string>>();
+
+function objectKeyFromPath(path: string): string {
+  return path.split(':').slice(2).join(':');
+}
+
+async function signedUrl(objectKey: string, disposition: 'inline' | 'attachment', fileName: string): Promise<string> {
+  const idToken = await getIdToken();
+  const data = await postJson(DOWNLOAD_URLS, { idToken, objectKey, disposition, fileName });
+  return String(data.url);
+}
+
+async function signedInlineUrl(objectKey: string): Promise<string> {
+  const cached = signedUrlCache.get(objectKey);
+  if (cached && cached.expiresAt > Date.now() + 30_000) return cached.url;
+  const pending = signedUrlInflight.get(objectKey);
+  if (pending) return pending;
+  const promise = (async () => {
+    const url = await signedUrl(objectKey, 'inline', objectKey.split('/').pop() || 'file');
+    // Server authorizations live ~5 minutes; cache conservatively under that.
+    signedUrlCache.set(objectKey, { url, expiresAt: Date.now() + 4 * 60 * 1000 });
+    return url;
+  })();
+  signedUrlInflight.set(objectKey, promise);
+  try {
+    return await promise;
+  } finally {
+    signedUrlInflight.delete(objectKey);
+  }
+}
+
 export async function getAttachmentUrl(path: string): Promise<string> {
   if (!path || path.startsWith('data:')) return path;
   // Legacy/base64 or unknown — return as-is.
   if (!path.startsWith('b2:')) return path;
-  const idToken = await getIdToken();
-  const objectKey = path.split(':').slice(2).join(':');
-  const data = await postJson(DOWNLOAD_URLS, {
-    idToken,
-    objectKey,
-    disposition: 'inline',
-    fileName: objectKey.split('/').pop() || 'file',
-  });
-  return String(data.url);
+  return signedInlineUrl(objectKeyFromPath(path));
 }
 
 export async function getAttachmentDownloadUrl(path: string, fileName: string): Promise<string> {
   if (!path || path.startsWith('data:')) return path;
   if (!path.startsWith('b2:')) return path;
-  const idToken = await getIdToken();
-  const objectKey = path.split(':').slice(2).join(':');
-  const data = await postJson(DOWNLOAD_URLS, {
-    idToken,
-    objectKey,
-    disposition: 'attachment',
-    fileName,
-  });
-  return String(data.url);
+  const signed = await signedUrl(objectKeyFromPath(path), 'attachment', fileName);
+  // Cross-origin <a download> is ignored by browsers, so fetch a blob and
+  // hand back an object URL the caller can save from. Caller should revoke.
+  const res = await fetch(signed);
+  if (!res.ok) throw new Error(`Download failed (${res.status}).`);
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+/** Download an attachment so the browser actually saves it (blob-based). */
+export async function downloadAttachment(path: string, fileName: string): Promise<void> {
+  const url = await getAttachmentDownloadUrl(path, fileName);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  if (url.startsWith('blob:')) {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export async function removeAttachment(path: string): Promise<void> {

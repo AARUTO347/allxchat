@@ -4,16 +4,20 @@ import {
   cleanup,
   endCall,
   initiateCall,
+  mediaPermissionMessage,
   onIncomingCall,
   rejectCall,
   removeCall,
   type CallHandle,
   type CallType,
+  type ConnectionPhase,
+  type IncomingCallEntry,
 } from '../lib/calls';
-import { onValue, ref } from 'firebase/database';
+import toast from 'react-hot-toast';
+import { onValue, ref, remove } from 'firebase/database';
 import { getRtdb } from '../lib/firebase';
 import { setCallStatus } from '../lib/calls';
-import { insertMessage } from '../lib/chatApi';
+import { insertMessage, fetchProfileById } from '../lib/chatApi';
 import { currentUserId as getCurrentUserId } from '../lib/chatApi';
 import type { Conversation } from '../types/chat';
 
@@ -55,14 +59,31 @@ function playRingtone(): () => void {
 }
 export function useCall(conversation: Conversation | null, currentUserId: string) {
   const [activeCall, setActiveCall] = useState<CallHandle | null>(null);
-  const [incomingCall, setIncomingCall] = useState<{ callId: string; type: CallType; callerName: string } | null>(null);
+  const [incomingCall, setIncomingCall] = useState<{
+    callId: string;
+    type: CallType;
+    callerName: string;
+    conversationId?: string;
+    callerId?: string;
+  } | null>(null);
   const [callModalOpen, setCallModalOpen] = useState(false);
   const [isIncoming, setIsIncoming] = useState(false);
+  const [connectionPhase, setConnectionPhase] = useState<ConnectionPhase>('ringing');
   const activeCallRef = useRef<CallHandle | null>(null);
   const callStartRef = useRef<number | null>(null);
   const terminatingRef = useRef(false);
   const acceptedRef = useRef(false);
   const statusUnsubRef = useRef<(() => void) | null>(null);
+  const missedTimerRef = useRef<number | null>(null);
+  const ringingCallIdRef = useRef<string | null>(null);
+
+  const clearMissedTimer = useCallback(() => {
+    if (missedTimerRef.current !== null) {
+      window.clearTimeout(missedTimerRef.current);
+      missedTimerRef.current = null;
+    }
+  }, []);
+
   const incomingUnsubRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -73,16 +94,26 @@ export function useCall(conversation: Conversation | null, currentUserId: string
   useEffect(() => {
     if (!conversation || conversation.is_group) return;
     const unsub = onIncomingCall(conversation.id, currentUserId, (callId, data) => {
-      if (activeCallRef.current) return; // already in a call
+      if (activeCallRef.current) {
+        // Already in a call: tell the caller we are busy instead of ignoring.
+        void setCallStatus(conversation.id, callId, 'busy')
+          .then(() => removeCall(conversation.id, callId))
+          .catch(() => {});
+        return;
+      }
+      if (ringingCallIdRef.current === callId) return; // ringtone already playing for this call
+      ringingCallIdRef.current = callId;
       const otherUser = conversation.other_user;
       setIncomingCall({
         callId,
         type: data.type,
         callerName: otherUser?.display_name || otherUser?.username || 'Unknown',
+        conversationId: conversation.id,
+        callerId: data.callerId,
       });
       setIsIncoming(true);
       setCallModalOpen(true);
-      // Play ringtone
+      // Play ringtone (once per call)
       const stopRingtone = playRingtone();
       (window as { __stopRingtone?: () => void }).__stopRingtone = stopRingtone;
     });
@@ -94,8 +125,59 @@ export function useCall(conversation: Conversation | null, currentUserId: string
         (window as { __stopRingtone?: () => void }).__stopRingtone!();
         delete (window as { __stopRingtone?: () => void }).__stopRingtone;
       }
+      ringingCallIdRef.current = null;
     };
   }, [conversation, currentUserId]);
+
+  // Global incoming-call surface: mirror entries appear regardless of which
+  // conversation/screen is open (per-conversation listener above is deduped).
+  useEffect(() => {
+    if (!currentUserId) return;
+    const unsub = onValue(ref(getRtdb(), `incomingCalls/${currentUserId}`), (snap) => {
+      if (!snap.exists()) return;
+      const entries = snap.val() as Record<string, IncomingCallEntry>;
+      const sorted = Object.entries(entries).sort(
+        (a, b) => new Date(a[1].createdAt).getTime() - new Date(b[1].createdAt).getTime(),
+      );
+      for (const [callId, entry] of sorted) {
+        const ageMs = Date.now() - new Date(entry.createdAt).getTime();
+        if (Number.isFinite(ageMs) && ageMs > 90_000) {
+          // Stale mirror (caller died): clean up and ignore.
+          void remove(ref(getRtdb(), `incomingCalls/${currentUserId}/${callId}`)).catch(() => {});
+          continue;
+        }
+        if (ringingCallIdRef.current === callId) return;
+        if (activeCallRef.current) {
+          void setCallStatus(entry.conversationId, callId, 'busy')
+            .then(() => removeCall(entry.conversationId, callId))
+            .catch(() => {});
+          return;
+        }
+        ringingCallIdRef.current = callId;
+        setIncomingCall({
+          callId,
+          type: entry.type,
+          callerName: 'Unknown',
+          conversationId: entry.conversationId,
+          callerId: entry.callerId,
+        });
+        setIsIncoming(true);
+        setCallModalOpen(true);
+        const stopRingtone = playRingtone();
+        (window as { __stopRingtone?: () => void }).__stopRingtone = stopRingtone;
+        void fetchProfileById(entry.callerId).then((profile) => {
+          if (!profile || ringingCallIdRef.current !== callId) return;
+          setIncomingCall((prev) =>
+            prev && prev.callId === callId
+              ? { ...prev, callerName: profile.display_name || profile.username || 'Unknown' }
+              : prev,
+          );
+        });
+        return;
+      }
+    });
+    return () => unsub();
+  }, [currentUserId]);
 
   const startCall = useCallback(
     async (type: CallType) => {
@@ -104,8 +186,12 @@ export function useCall(conversation: Conversation | null, currentUserId: string
       if (!otherUserId) return;
       terminatingRef.current = false;
       acceptedRef.current = false;
+      clearMissedTimer();
+      setConnectionPhase('ringing');
       try {
-        const handle = await initiateCall(conversation.id, otherUserId, type);
+        const handle = await initiateCall(conversation.id, otherUserId, type, {
+          onConnectionState: (phase) => setConnectionPhase(phase),
+        });
         setActiveCall(handle);
         setIsIncoming(false);
         setCallModalOpen(true);
@@ -113,10 +199,12 @@ export function useCall(conversation: Conversation | null, currentUserId: string
 
         // Missed-call timeout (caller side): if not accepted within 30s, mark missed.
         const missedTimer = window.setTimeout(async () => {
+          missedTimerRef.current = null;
           if (terminatingRef.current) return;
           terminatingRef.current = true;
           try {
             await setCallStatus(conversation.id, handle.callId, 'missed');
+            await removeCall(conversation.id, handle.callId);
           } catch {
             // ignore
           }
@@ -143,6 +231,7 @@ export function useCall(conversation: Conversation | null, currentUserId: string
             // ignore
           }
         }, 30000);
+        missedTimerRef.current = missedTimer;
 
         // Listen for callee-side status changes to terminate cleanly.
         const unsub = onValue(
@@ -151,10 +240,12 @@ export function useCall(conversation: Conversation | null, currentUserId: string
             const st = snap.val() as string;
             if (st === 'accepted') {
               acceptedRef.current = true;
+              clearMissedTimer();
+              callStartRef.current = Date.now();
               return;
             }
-            if (st === 'rejected' || st === 'cancelled' || st === 'ended' || st === 'missed') {
-              window.clearTimeout(missedTimer);
+            if (st === 'rejected' || st === 'busy' || st === 'cancelled' || st === 'ended' || st === 'missed') {
+              clearMissedTimer();
               if (terminatingRef.current) return;
               terminatingRef.current = true;
               const type = handle.type;
@@ -171,13 +262,13 @@ export function useCall(conversation: Conversation | null, currentUserId: string
                 statusUnsubRef.current();
                 statusUnsubRef.current = null;
               }
-              if (st === 'rejected') {
+              if (st === 'rejected' || st === 'busy') {
                 const icon = type === 'video' ? '📹' : '📞';
                 insertMessage({
                   conversationId: conversation.id,
                   senderId: getCurrentUserId(),
                   clientId: `call_${Date.now()}`,
-                  content: `${icon} ${type === 'video' ? 'Video' : 'Voice'} call · declined`,
+                  content: `${icon} ${type === 'video' ? 'Video' : 'Voice'} call · ${st === 'busy' ? 'busy' : 'declined'}`,
                   messageType: 'call',
                 }).catch(() => {});
               }
@@ -185,13 +276,12 @@ export function useCall(conversation: Conversation | null, currentUserId: string
           },
         );
         statusUnsubRef.current = unsub;
-        // store timer id for cleanup on unmount? best-effort; cleared via terminatingRef guard
-        void missedTimer;
       } catch (err) {
         console.error('Failed to start call:', err);
+        toast.error(mediaPermissionMessage(err));
       }
     },
-    [conversation],
+    [conversation, clearMissedTimer],
   );
 
   const acceptIncoming = useCallback(async () => {
@@ -199,20 +289,23 @@ export function useCall(conversation: Conversation | null, currentUserId: string
       (window as { __stopRingtone?: () => void }).__stopRingtone!();
       delete (window as { __stopRingtone?: () => void }).__stopRingtone;
     }
-    if (!incomingCall || !conversation) return;
+    const convId = incomingCall?.conversationId || conversation?.id;
+    if (!incomingCall || !convId) return;
     terminatingRef.current = false;
     try {
-      const handle = await acceptCall(conversation.id, incomingCall.callId, incomingCall.type);
+      const handle = await acceptCall(convId, incomingCall.callId, incomingCall.type, {
+        onConnectionState: (phase) => setConnectionPhase(phase),
+      });
       setActiveCall(handle);
       setIsIncoming(false);
       acceptedRef.current = true;
       callStartRef.current = Date.now();
       // Keep modal open, now in active call mode
       const unsub = onValue(
-        ref(getRtdb(), `calls/${conversation.id}/${incomingCall.callId}/status`),
+        ref(getRtdb(), `calls/${convId}/${incomingCall.callId}/status`),
         (snap) => {
           const st = snap.val() as string;
-          if (st === 'ended' || st === 'rejected' || st === 'cancelled' || st === 'missed') {
+          if (st === 'ended' || st === 'rejected' || st === 'busy' || st === 'cancelled' || st === 'missed') {
             if (terminatingRef.current) return;
             terminatingRef.current = true;
             try {
@@ -224,6 +317,7 @@ export function useCall(conversation: Conversation | null, currentUserId: string
             setIncomingCall(null);
             setIsIncoming(false);
             setCallModalOpen(false);
+            setConnectionPhase('ringing');
             if (statusUnsubRef.current) {
               statusUnsubRef.current();
               statusUnsubRef.current = null;
@@ -234,8 +328,10 @@ export function useCall(conversation: Conversation | null, currentUserId: string
       statusUnsubRef.current = unsub;
     } catch (err) {
       console.error('Failed to accept call:', err);
+      toast.error(mediaPermissionMessage(err));
       setCallModalOpen(false);
       setIncomingCall(null);
+      ringingCallIdRef.current = null;
     }
   }, [incomingCall, conversation]);
 
@@ -244,19 +340,22 @@ export function useCall(conversation: Conversation | null, currentUserId: string
       (window as { __stopRingtone?: () => void }).__stopRingtone!();
       delete (window as { __stopRingtone?: () => void }).__stopRingtone;
     }
-    if (!incomingCall || !conversation) return;
+    const convId = incomingCall?.conversationId || conversation?.id;
+    if (!incomingCall || !convId) return;
     try {
-      await rejectCall(conversation.id, incomingCall.callId);
-      await removeCall(conversation.id, incomingCall.callId);
+      await rejectCall(convId, incomingCall.callId);
+      await removeCall(convId, incomingCall.callId);
     } catch {
       // ignore
     }
+    ringingCallIdRef.current = null;
     setIncomingCall(null);
     setIsIncoming(false);
     setCallModalOpen(false);
   }, [incomingCall, conversation]);
 
   const endActiveCall = useCallback(async () => {
+    clearMissedTimer();
     const handle = activeCallRef.current;
     if (handle) {
       terminatingRef.current = true;
@@ -304,19 +403,22 @@ export function useCall(conversation: Conversation | null, currentUserId: string
     }
     callStartRef.current = null;
     acceptedRef.current = false;
+    ringingCallIdRef.current = null;
     setIncomingCall(null);
     setIsIncoming(false);
     setCallModalOpen(false);
-  }, []);
+    setConnectionPhase('ringing');
+  }, [clearMissedTimer]);
 
   // Close incoming modal if the caller cancels/misses/ends before accept.
   useEffect(() => {
-    if (!incomingCall || !conversation) return;
+    const watchedConvId = incomingCall?.conversationId || conversation?.id;
+    if (!incomingCall || !watchedConvId) return;
     const unsub = onValue(
-      ref(getRtdb(), `calls/${conversation.id}/${incomingCall.callId}/status`),
+      ref(getRtdb(), `calls/${watchedConvId}/${incomingCall.callId}/status`),
       (snap) => {
         const st = snap.val() as string;
-        if (st === 'cancelled' || st === 'missed' || st === 'ended' || st === 'rejected') {
+        if (st === 'cancelled' || st === 'missed' || st === 'ended' || st === 'rejected' || st === 'busy') {
           if ((window as { __stopRingtone?: () => void }).__stopRingtone) {
             (window as { __stopRingtone?: () => void }).__stopRingtone!();
             delete (window as { __stopRingtone?: () => void }).__stopRingtone;
@@ -334,6 +436,7 @@ export function useCall(conversation: Conversation | null, currentUserId: string
   useEffect(() => {
     return () => {
       terminatingRef.current = true;
+      clearMissedTimer();
       if (statusUnsubRef.current) {
         try {
           statusUnsubRef.current();
@@ -346,13 +449,14 @@ export function useCall(conversation: Conversation | null, currentUserId: string
         cleanup(activeCallRef.current);
       }
     };
-  }, []);
+  }, [clearMissedTimer]);
 
   return {
     activeCall,
     incomingCall,
     callModalOpen,
     isIncoming,
+    connectionPhase,
     startCall,
     acceptIncoming,
     rejectIncoming,

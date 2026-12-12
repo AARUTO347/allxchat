@@ -25,6 +25,7 @@ export function useChatRealtime({
   const refreshTimerRef = useRef<number | null>(null);
   const ackTimersRef = useRef<Map<string, number>>(new Map());
   const seenMessageIdsRef = useRef<Record<string, Set<string>>>({});
+  const snapshotSigRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     activeIdRef.current = activeConversationId;
@@ -73,14 +74,32 @@ export function useChatRealtime({
         content: string | null;
         message_type: string;
         file_name: string | null;
+        reactions?: Record<string, Record<string, boolean>>;
+        read_count?: number;
+        delivered_count?: number;
         sender?: Profile | null;
       }>,
     ) {
+      // Signature covers ids + content + reactions + receipt counts so edits
+      // to existing messages (reactions, deletes, ticks) also propagate.
+      const signature = JSON.stringify(
+        messages.map((m) => [
+          m.id,
+          m.content,
+          m.message_type,
+          m.file_name,
+          m.reactions || {},
+          m.read_count || 0,
+          m.delivered_count || 0,
+        ]),
+      );
+      if (snapshotSigRef.current[conversationId] === signature) return;
+      snapshotSigRef.current[conversationId] = signature;
+
       const seen = seenMessageIdsRef.current[conversationId] || new Set<string>();
       const newMessages = messages.filter((message) => !seen.has(message.id));
-      if (newMessages.length === 0) return;
-      newMessages.forEach((message) => seen.add(message.id));
-      seenMessageIdsRef.current[conversationId] = seen;
+      // Mirror the current snapshot (prunes deleted ids, bounds growth).
+      seenMessageIdsRef.current[conversationId] = new Set(messages.map((m) => m.id));
 
       const currentProfile = profileRef.current;
       const conversation = useChatStore
@@ -109,6 +128,14 @@ export function useChatRealtime({
       },
           });
         }
+      }
+
+      if (newMessages.length === 0) {
+        // Change to existing messages only (reaction/delete/receipt): refresh
+        // without sound, notification, or ack side effects.
+        scheduleRefresh();
+        if (isActive) useChatStore.getState().bumpSyncVersion();
+        return;
       }
 
       if (newMessages.some((message) => message.sender_id !== currentProfile.id)) {
@@ -157,6 +184,19 @@ export function useChatRealtime({
 
     const syncMessageListeners = () => {
       const conversationIds = useChatStore.getState().conversations.map((item) => item.id);
+      const activeIds = new Set(conversationIds);
+      for (const [cid, unsubscribe] of [...messageListeners.entries()]) {
+        if (!activeIds.has(cid)) {
+          try {
+            unsubscribe();
+          } catch {
+            // ignore
+          }
+          messageListeners.delete(cid);
+          delete seenMessageIdsRef.current[cid];
+          delete snapshotSigRef.current[cid];
+        }
+      }
       conversationIds.forEach((conversationId) => {
         if (messageListeners.has(conversationId)) return;
         const unsubscribe = subscribeToMessages(

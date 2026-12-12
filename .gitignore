@@ -21,3 +21,8 @@ whatsapp-bridge/debug-login.js
 
 # Local admin credentials backup (never commit)
 project_name_max_main.txt
+
+# Local export artifacts (regenerate with git archive origin/gh-pages)
+gh-pages-export/
+gh-pages-allxchat.zip
+dist-pages/

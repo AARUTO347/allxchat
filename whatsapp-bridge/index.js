@@ -191,6 +191,17 @@ waClient.on('ready', () => {
 waClient.on('message', async (msg) => {
   const body = (msg.body || '').trim();
   if (!body) return;
+  // Optional owner allowlist: BRIDGE_OWNER_NUMBERS=919876543210,14155550100
+  // (digits only, international format). When set, only those numbers may
+  // relay, run commands, or trigger AI replies.
+  const ownerNumbers = String(process.env.BRIDGE_OWNER_NUMBERS || '')
+    .split(',')
+    .map((n) => n.replace(/\D/g, ''))
+    .filter(Boolean);
+  const senderNumber = String(msg.from || '').replace(/\D/g, '');
+  if (ownerNumbers.length > 0 && !ownerNumbers.includes(senderNumber)) {
+    return;
+  }
   const author = msg._data?.sender?.pushname || msg.author || 'WhatsApp';
   const text = body.startsWith('!') ? body : `[${author}] ${body}`;
   try {
@@ -243,7 +254,7 @@ waClient.on('message', async (msg) => {
         await msg.reply('Posted to ALLXCHAT.');
       }
     } else if (cmd === '!status') {
-      await msg.reply(`${BRIDGE_NAME} — online. ALLXCHAT user: ${ALLXCHAT_UID}`);
+      await msg.reply(`${BRIDGE_NAME} — online.`);
     }
   }
 });
@@ -273,13 +284,22 @@ if (!BRIDGE_TOKEN) {
   }
 }
 
-function requireBridgeToken(req, res) {
+function tokensEqual(a, b) {
+  const ba = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
+function requireBridgeToken(req, res, { allowQuery = false } = {}) {
   const expected = process.env.BRIDGE_TOKEN || '';
   const header = req.headers['authorization'] || '';
-  // Header is preferred; `?t=` query param exists so the QR page is usable
-  // from a plain localhost browser (no extensions needed).
-  const offered = header.replace(/^Bearer\s+/i, '') || (req.query && req.query.t) || '';
-  if (!expected || offered !== expected) {
+  // Header (Authorization: Bearer ...) is the normal path. The `?t=` query
+  // param is accepted ONLY for GET /qr so the QR page works from a plain
+  // localhost browser; mutating/status routes are header-only.
+  const offered =
+    header.replace(/^Bearer\s+/i, '') || (allowQuery && req.query ? req.query.t : '') || '';
+  if (!expected || !tokensEqual(offered, expected)) {
     res.status(401).json({ error: 'Unauthorized' });
     return false;
   }
@@ -303,7 +323,7 @@ function rateLimitedSend(req, res) {
 }
 
 app.get('/qr', async (req, res) => {
-  if (!requireBridgeToken(req, res)) return;
+  if (!requireBridgeToken(req, res, { allowQuery: true })) return;
   if (waReady) {
     return res.send('<h1>Connected. The bridge is online.</h1>');
   }

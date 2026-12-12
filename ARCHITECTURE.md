@@ -1,44 +1,58 @@
 # ALLXCHAT — Architecture
 
-## Stack
+Product: **ALLXCHAT** (developer: Abhishek Solanki). React 18 + TypeScript + Vite, Firebase Auth + Realtime Database (RTDB), Backblaze B2 for media blobs, Netlify serverless functions for privileged operations, Zustand stores, Tailwind CSS.
 
-| Concern | Implementation |
+## Runtime topology
+
+```
+Browser (SPA)
+  ├─ Firebase Hosting / Netlify / GitHub Pages (static dist/)
+  ├─ Firebase Auth (email/password + Google), session persisted locally
+  ├─ Firebase RTDB  allxchat-12a8b-default-rtdb.asia-southeast1.firebasedatabase.app
+  │     users/ usernames/ userConversations/ conversations/{cid}/messages/
+  │     presence/ typing/ calls/ incomingCalls/ pushSubscriptions/
+  ├─ Netlify Functions (authenticated, membership-checked)
+  │     groq · b2-sign-upload · b2-sign-download · b2-delete · turn-credentials
+  ├─ Backblaze B2 bucket `allxchat-media` (private, SSE-B2) — media blobs only
+  └─ Groq API (via server proxy only; key in server env)
+```
+
+## Frontend map
+
+| Area | Entry points |
 |---|---|
-| Frontend | React 18 + Vite 6 + TypeScript, React Router 6, Zustand |
-| Auth | Firebase Auth — email/password + Google popup; email-verification gate; profile hydration |
-| Realtime | Firebase Realtime Database (Singapore, `asia-southeast1`) |
-| Media | Base64 data URLs inside message docs (≤5 MB, images re-encoded to ≤1280px JPEG); Firebase Storage rules are shipped but the bucket is uninitialized (Spark) |
-| AI | Groq (OpenAI-compatible) behind a serverless proxy — Netlify Function / Vercel Function; key in server env only |
-| Hosting | Firebase Hosting (primary), Netlify (backup), GitHub Pages (mirror) |
+| Boot / routing | `src/main.tsx`, `src/App.tsx` (ProtectedRoute; `/chat`, `/chat/:id`, `/ai` protected) |
+| Auth | `src/stores/authStore.ts`, `src/pages/*Auth*`, `VerifyEmailPage`, `AuthCallbackPage` |
+| Chat data layer | `src/lib/chatApi.ts` (all RTDB access), `src/types/chat.ts` (row → camelCase mapping) |
+| Realtime | `src/hooks/useChatRealtime.ts` (conversation index + per-conversation message listeners, snapshot-signature propagation), `src/hooks/useMessages.ts` (paged load + merge), `src/hooks/usePresence.ts`, `src/hooks/useTyping.ts` |
+| Media | `src/lib/storage.ts` (B2 presigned upload/download, signed-URL cache), `src/components/chat/FileViewerModal.tsx`, `MessageBubble.tsx` |
+| Voice notes | `src/components/chat/MessageInput.tsx` (MediaRecorder, leak-proof teardown) |
+| Calls | `src/lib/calls.ts`, `src/hooks/useCall.ts`, `src/components/chat/CallModal.tsx` — see WEBRTC_ARCHITECTURE.md |
+| Notifications | `src/lib/notifications.ts`, `public/sw.js` (push receiver + app-shell cache) |
+| PWA | `public/manifest.webmanifest`, `public/sw.js` |
+| AI | `src/lib/groq.ts` → Netlify `groq` function (auth required) |
 
-## Data model
+## Data model (RTDB)
 
-```
-users/{uid}                 profile document (8 fields, whitelisted in rules)
-usernames/{username}        { uid }  (uniqueness registry)
-userConversations/{uid}/{cid}  true  (reverse index of conversation membership)
-conversations/{cid}         conversation metadata + participants map + roles
-conversations/{cid}/messages/{mid}  messages + readAtBy/deliveredAtBy/reactions
-presence/{uid}              ephemeral presence snapshot
-typing/{cid}/{uid}          ephemeral typing state
-pushSubscriptions/{uid}/{endpoint}  Web Push subscription records
-```
+- `users/{uid}` — profile `{username, displayName, avatarUrl(data URL), about, isOnline, lastSeen, createdAt, updatedAt}`.
+- `usernames/{username}` — `{uid}` claim node (transactional claim/release).
+- `userConversations/{uid}/{cid} = true` — per-user conversation index.
+- `conversations/{cid}` — `{isGroup, title, avatarUrl(data URL), createdBy, directKey, participantIds{}, roles{}, joinedAt{}, lastReadAt{}, lastDeliveredAt{}, lastMessageAt, createdAt, updatedAt}`.
+- `conversations/{cid}/messages/{msgId}` — `{clientId, senderId, content, messageType(text|image|audio|file|call), filePath, fileName, fileMime, fileSize, recipientCount, createdAt(ISO client clock), deliveredAtBy{}, readAtBy{}, reactions{emoji{uid:true}}}`. IDs are deterministic `msg_{clientId}` for idempotent retry.
+- `calls/{cid}/{callId}` — WebRTC signaling (see WEBRTC_ARCHITECTURE.md).
+- `incomingCalls/{uid}/{callId}` — global incoming-call mirror for the callee.
+- `presence/{uid}`, `typing/{cid}/{uid}`, `pushSubscriptions/{uid}/{sha256(endpoint)}`.
 
-## Request flows
+All timestamps are client ISO strings (known limitation: clock skew can affect ordering/unread edges; server timestamps were not adopted to avoid breaking existing string-comparison queries).
 
-- **Sign up** — `claimUsername` (RTDB transaction) + `users/{uid}` write, then email verification.
-- **Send message** — `insertMessage` (multi-path `update()` writes message + bumps `lastMessageAt`).
-- **Realtime** — `useChatRealtime` listens on `userConversations/{uid}` (index change → refetch summaries) and per-conversation `messages` `onValue` (dedup by id, sound/notification, read/delivered acks).
-- **Presence/typing** — `usePresence` heartbeat → `presence/{uid}`; `useTyping` → `typing/{cid}/{uid}`.
-- **AI** — `AiPage` → `src/lib/groq.ts` → serverless proxy → Groq; SSE streaming parsed client-side.
-- **Bridge** — `whatsapp-bridge/` (Node, whatsapp-web.js) relays real WhatsApp messages into the same RTDB model as a bot user.
+## Media storage
 
-## Security invariants
+New uploads go **directly browser → Backblaze B2** after a Netlify function verifies the Firebase ID token (`accounts:lookup` with the public web API key) and conversation membership (RTDB REST with the caller's token). RTDB stores only `filePath = "b2:{bucket}:{objectKey}"` + metadata (≤50 MB). Legacy `data:` URL attachments remain readable forever; nothing is migrated or deleted. Avatars/group photos remain small resized data URLs in RTDB. Details + trust boundaries: FIREBASE_SECURITY_AUDIT.md.
 
-- Membership (`participantIds[uid]`) is the root security primitive (see `database.rules.json`).
-- Field immutability + type validation at the tree leaf level; `.indexOn createdAt` for message queries.
-- `scripts/check-rules.mjs` guards the invariants in CI.
+## Deployment
 
-## Bundle posture
+Three static hosts serve the same `dist/` build: Firebase Hosting (primary, + RTDB rules), Netlify (+ functions), GitHub Pages (subpath `/allxchat/`, built with `VITE_BASE=/allxchat/`). Vercel config (`vercel.json` + `api/groq.js`) is maintained for parity; B2 functions exist only on Netlify, and clients fall back to `https://allxchat.netlify.app/.netlify/functions/...` cross-origin. See DEPLOYMENT_GUIDE.md.
 
-Manual chunks: `firebase` (app/auth/database), `vendor` (React/router), `emoji` (emoji-picker-react), lazy routes. The AI key is never bundled (proxy-only; dev fallback is dead-code in production). Firebase chunk: 422 KB.
+## WhatsApp bridge
+
+`whatsapp-bridge/` is an optional **local-only sidecar**, not referenced by the web app. It relays WhatsApp messages into ALLXCHAT as a bot user and can answer `!ai`/`!chat`/`!status` from owner numbers. Legacy relative to the deployed product; hardened (token-gated localhost API, owner allowlist) but not deployed. Its WA-Web session currently depends on upstream `whatsapp-web.js` compatibility.

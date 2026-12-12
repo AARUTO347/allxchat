@@ -35,6 +35,22 @@ function isRateLimited(ip) {
   return false;
 }
 
+const FIREBASE_WEB_API_KEY = 'AIzaSyAxuFQi5bSJ-viRUMGmmz9L1jUoEd3MpKw';
+async function verifyFirebaseToken(idToken) {
+  if (!idToken || typeof idToken !== 'string') return null;
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_WEB_API_KEY}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }) },
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.users?.[0]?.localId || null;
+  } catch {
+    return null;
+  }
+}
+
 exports.handler = async (event) => {
   // CORS: reflect origin only if allowlisted, never wildcard.
   const origin = (event.headers || {}).origin || '';
@@ -82,12 +98,17 @@ exports.handler = async (event) => {
     return { statusCode: 400, headers: cors, body: JSON.stringify({ error: 'Invalid JSON body.' }) };
   }
 
+  const tokenUid = await verifyFirebaseToken(payload.idToken);
+  if (!tokenUid) {
+    return { statusCode: 401, headers: cors, body: JSON.stringify({ error: 'Unauthenticated.' }) };
+  }
+
   const incomingMessages = Array.isArray(payload.messages) ? payload.messages : [];
   if (incomingMessages.length === 0 || incomingMessages.length > MAX_MESSAGES) {
-    return { statusCode: 400, headers: cors, body: JSON.stringify({ error: 'messages array is required (max 40).' }) };
+    return { statusCode: 400, headers: cors, body: JSON.stringify({ error: 'messages array is required (max 100).' }) };
   }
   for (const m of incomingMessages) {
-    if (!m || (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'system') || typeof m.content !== 'string' || m.content.length > MAX_MESSAGE_CHARS) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string' || m.content.length > MAX_MESSAGE_CHARS) {
       return { statusCode: 400, headers: cors, body: JSON.stringify({ error: 'Invalid message shape.' }) };
     }
   }
@@ -104,7 +125,7 @@ exports.handler = async (event) => {
         model: MODEL,
         messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...incomingMessages],
         temperature: payload.temperature ?? 0.7,
-        max_tokens: payload.max_tokens ?? 1024,
+        max_tokens: Math.min(Math.max(Number(payload.max_tokens) || 1024, 1), 2048),
         stream: Boolean(payload.stream),
       }),
     });

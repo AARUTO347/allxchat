@@ -17,12 +17,12 @@ const FIREBASE_WEB_API_KEY = 'AIzaSyAxuFQi5bSJ-viRUMGmmz9L1jUoEd3MpKw';
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 
 const ALLOWED_MIME = new Set([
-  'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/svg+xml',
-  'audio/webm', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/aac',
+  'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+  'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/x-m4a',
   'video/mp4', 'video/quicktime', 'video/webm',
   'application/pdf',
-  'text/plain', 'text/csv', 'text/markdown', 'text/html', 'text/css', 'text/javascript',
-  'application/json', 'application/xml', 'application/zip', 'application/x-zip-compressed',
+  'text/plain', 'text/csv',
+  'application/rtf',
   'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -137,7 +137,7 @@ exports.handler = async (event) => {
 
   const fileName = String(payload.fileName || 'file');
   const fileSize = Number(payload.fileSize);
-  const mime = String(payload.mime || '').toLowerCase();
+  const mime = String(payload.mime || '').toLowerCase().split(';')[0].trim();
   if (!Number.isFinite(fileSize) || fileSize <= 0 || fileSize > MAX_FILE_SIZE) {
     return { statusCode: 413, headers: cors, body: JSON.stringify({ error: `File size must be between 1 byte and ${MAX_FILE_SIZE} bytes.` }) };
   }

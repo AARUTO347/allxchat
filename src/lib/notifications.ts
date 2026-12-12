@@ -16,6 +16,23 @@ export function isPushConfigured(): boolean {
   return Boolean(VAPID_PUBLIC_KEY);
 }
 
+// RTDB keys cannot contain '.', '/', '#', '$', '[', ']' — push endpoints are
+// URLs, so the RTDB key must be a hash of the endpoint (the endpoint itself
+// is stored inside the value for the sending server to use).
+async function endpointKey(endpoint: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  let hash = 5381;
+  for (let i = 0; i < endpoint.length; i += 1) {
+    hash = ((hash << 5) + hash + endpoint.charCodeAt(i)) >>> 0;
+  }
+  return `h${hash.toString(16)}_${endpoint.length}`;
+}
+
 export async function subscribePush(userId: string): Promise<boolean> {
   if (!VAPID_PUBLIC_KEY) return false;
   try {
@@ -24,15 +41,19 @@ export async function subscribePush(userId: string): Promise<boolean> {
     const registration = await registerServiceWorker();
     if (!registration?.pushManager) return false;
     const existing = await registration.pushManager.getSubscription();
-    if (existing) return true;
-    const subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
-    });
+    const subscription =
+      existing ??
+      (await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+      }));
+    // Always (re)sync the RTDB row for THIS user: a pre-existing browser
+    // subscription may belong to a previous account on this device.
     const { getDatabase, ref, set } = await import('firebase/database');
     const { getFirebaseApp } = await import('../lib/firebase');
     const db = getDatabase(getFirebaseApp());
-    await set(ref(db, `pushSubscriptions/${userId}/${subscription.endpoint}`), {
+    const key = await endpointKey(subscription.endpoint);
+    await set(ref(db, `pushSubscriptions/${userId}/${key}`), {
       endpoint: subscription.endpoint,
       p256dh: subscription.toJSON().keys?.p256dh ?? null,
       auth: subscription.toJSON().keys?.auth ?? null,
@@ -128,10 +149,7 @@ export async function showMessageNotification({
         silent: false,
         vibrate: [200, 100, 200],
         data: { url },
-        actions: [
-          { action: 'reply', title: 'Reply' },
-          { action: 'mark-read', title: 'Mark as read' },
-        ],
+        actions: [{ action: 'mark-read', title: 'Mark as read' }],
       } as NotificationOptions);
       return;
     }

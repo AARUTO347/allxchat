@@ -1,7 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { Phone, PhoneOff, Video, VideoOff, Mic, MicOff } from 'lucide-react';
+import {
+  Maximize,
+  Mic,
+  MicOff,
+  MonitorOff,
+  MonitorUp,
+  Phone,
+  PhoneOff,
+  PictureInPicture2,
+  RotateCw,
+  Video,
+  VideoOff,
+} from 'lucide-react';
 import { Modal } from '../ui/Primitives';
-import type { CallHandle, CallType } from '../../lib/calls';
+import {
+  startScreenShare,
+  stopScreenShare,
+  switchCamera,
+  type CallHandle,
+  type CallType,
+  type ConnectionPhase,
+} from '../../lib/calls';
+import toast from 'react-hot-toast';
 
 interface CallModalProps {
   open: boolean;
@@ -12,6 +32,26 @@ interface CallModalProps {
   onReject?: () => void;
   isIncoming?: boolean;
   callType?: CallType;
+  connectionPhase?: ConnectionPhase;
+}
+
+function phaseLabel(phase: ConnectionPhase): string {
+  switch (phase) {
+    case 'ringing':
+      return 'Calling…';
+    case 'connecting':
+      return 'Connecting…';
+    case 'reconnecting':
+      return 'Reconnecting…';
+    case 'connected':
+      return 'Connected';
+    case 'failed':
+      return 'Connection failed';
+    case 'closed':
+      return 'Call ended';
+    default:
+      return 'Connecting…';
+  }
 }
 
 export function CallModal({
@@ -23,12 +63,24 @@ export function CallModal({
   onReject,
   isIncoming = false,
   callType = 'voice',
+  connectionPhase = 'ringing',
 }: CallModalProps) {
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [muted, setMuted] = useState(false);
   const [videoOff, setVideoOff] = useState(false);
   const [duration, setDuration] = useState(0);
+  const [sharing, setSharing] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+
+  // Reset per-call UI state when the call changes.
+  useEffect(() => {
+    setMuted(false);
+    setVideoOff(false);
+    setDuration(0);
+    setSharing(false);
+  }, [callHandle?.callId]);
 
   useEffect(() => {
     if (!callHandle) return;
@@ -41,16 +93,16 @@ export function CallModal({
       }
     };
     setupStreams();
-    // Also listen for new tracks
     const interval = setInterval(setupStreams, 500);
     return () => clearInterval(interval);
   }, [callHandle]);
 
+  // Duration counts only once the WebRTC connection is actually established.
   useEffect(() => {
-    if (!open || isIncoming) return;
+    if (!open || isIncoming || connectionPhase !== 'connected') return;
     const timer = setInterval(() => setDuration((d) => d + 1), 1000);
     return () => clearInterval(timer);
-  }, [open, isIncoming]);
+  }, [open, isIncoming, connectionPhase]);
 
   const formatDuration = (s: number) => {
     const m = Math.floor(s / 60);
@@ -73,6 +125,71 @@ export function CallModal({
     });
     setVideoOff(!videoOff);
   };
+
+  const handleSwitchCamera = async () => {
+    if (!callHandle || busyAction) return;
+    setBusyAction(true);
+    try {
+      await switchCamera(callHandle);
+      setSharing(false);
+      setVideoOff(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to switch camera.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleToggleShare = async () => {
+    if (!callHandle || busyAction) return;
+    setBusyAction(true);
+    try {
+      if (sharing) {
+        await stopScreenShare(callHandle);
+        setSharing(false);
+      } else {
+        await startScreenShare(callHandle);
+        setSharing(true);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to share screen.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await containerRef.current?.requestFullscreen();
+      }
+    } catch {
+      toast.error('Fullscreen is not available.');
+    }
+  };
+
+  const handlePiP = async () => {
+    const video = remoteVideoRef.current;
+    if (!video) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (document.pictureInPictureEnabled) {
+        await video.requestPictureInPicture();
+      } else {
+        toast.error('Picture-in-picture is not supported here.');
+      }
+    } catch {
+      toast.error('Picture-in-picture is not available.');
+    }
+  };
+
+  const statusText =
+    connectionPhase === 'connected'
+      ? formatDuration(duration)
+      : phaseLabel(connectionPhase);
 
   if (isIncoming) {
     return (
@@ -110,9 +227,12 @@ export function CallModal({
     );
   }
 
+  const btnBase =
+    'flex h-12 w-12 items-center justify-center rounded-full transition disabled:opacity-50';
+
   return (
     <Modal open={open} onClose={onEnd} title={`${callType === 'video' ? 'Video' : 'Voice'} call`} size="lg">
-      <div className="flex flex-col gap-4 p-4">
+      <div className="flex flex-col gap-4 p-4" ref={containerRef}>
         <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-[#111b21]">
           {callType === 'video' ? (
             <>
@@ -129,6 +249,24 @@ export function CallModal({
                 muted
                 className="absolute bottom-3 right-3 h-24 w-32 rounded-xl border-2 border-white/20 object-cover shadow-lg"
               />
+              <div className="absolute left-3 top-3 flex items-center gap-2">
+                <span
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium text-white ${
+                    connectionPhase === 'connected'
+                      ? 'bg-green-600/90'
+                      : connectionPhase === 'failed' || connectionPhase === 'reconnecting'
+                        ? 'bg-red-600/90'
+                        : 'bg-black/60'
+                  }`}
+                >
+                  {statusText}
+                </span>
+                {sharing && (
+                  <span className="rounded-full bg-brand-600/90 px-2.5 py-1 text-[11px] font-medium text-white">
+                    Sharing screen
+                  </span>
+                )}
+              </div>
             </>
           ) : (
             <div className="flex h-full w-full items-center justify-center">
@@ -137,23 +275,26 @@ export function CallModal({
                   <Phone size={40} />
                 </div>
                 <p className="text-lg font-semibold text-white">{remoteName}</p>
-                <p className="text-sm text-white/70">{formatDuration(duration)}</p>
+                <p className="text-sm text-white/70">{statusText}</p>
+                {sharing && (
+                  <span className="rounded-full bg-brand-600/90 px-2.5 py-1 text-[11px] font-medium text-white">
+                    Sharing screen
+                  </span>
+                )}
               </div>
             </div>
           )}
         </div>
 
         {callType === 'video' && (
-          <div className="text-center text-sm text-[#667781] dark:text-[#8696a0]">
-            {formatDuration(duration)}
-          </div>
+          <div className="text-center text-sm text-[#667781] dark:text-[#8696a0]">{statusText}</div>
         )}
 
-        <div className="flex items-center justify-center gap-3">
+        <div className="flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             onClick={toggleMute}
-            className={`flex h-12 w-12 items-center justify-center rounded-full transition ${
+            className={`${btnBase} ${
               muted ? 'bg-red-500 text-white' : 'bg-[#f0f2f5] text-[#111b21] dark:bg-[#2a3942] dark:text-[#e9edef]'
             }`}
             aria-label={muted ? 'Unmute' : 'Mute'}
@@ -161,17 +302,59 @@ export function CallModal({
             {muted ? <MicOff size={20} /> : <Mic size={20} />}
           </button>
           {callType === 'video' && (
-            <button
-              type="button"
-              onClick={toggleVideo}
-              className={`flex h-12 w-12 items-center justify-center rounded-full transition ${
-                videoOff ? 'bg-red-500 text-white' : 'bg-[#f0f2f5] text-[#111b21] dark:bg-[#2a3942] dark:text-[#e9edef]'
-              }`}
-              aria-label={videoOff ? 'Turn on camera' : 'Turn off camera'}
-            >
-              {videoOff ? <VideoOff size={20} /> : <Video size={20} />}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={toggleVideo}
+                className={`${btnBase} ${
+                  videoOff ? 'bg-red-500 text-white' : 'bg-[#f0f2f5] text-[#111b21] dark:bg-[#2a3942] dark:text-[#e9edef]'
+                }`}
+                aria-label={videoOff ? 'Turn on camera' : 'Turn off camera'}
+              >
+                {videoOff ? <VideoOff size={20} /> : <Video size={20} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSwitchCamera()}
+                disabled={busyAction}
+                className={`${btnBase} bg-[#f0f2f5] text-[#111b21] dark:bg-[#2a3942] dark:text-[#e9edef]`}
+                aria-label="Switch camera"
+                title="Switch camera"
+              >
+                <RotateCw size={20} />
+              </button>
+              <button
+                type="button"
+                onClick={() => void handlePiP()}
+                className={`${btnBase} bg-[#f0f2f5] text-[#111b21] dark:bg-[#2a3942] dark:text-[#e9edef]`}
+                aria-label="Picture in picture"
+                title="Picture in picture"
+              >
+                <PictureInPicture2 size={20} />
+              </button>
+            </>
           )}
+          <button
+            type="button"
+            onClick={() => void handleToggleShare()}
+            disabled={busyAction}
+            className={`${btnBase} ${
+              sharing ? 'bg-brand-600 text-white' : 'bg-[#f0f2f5] text-[#111b21] dark:bg-[#2a3942] dark:text-[#e9edef]'
+            }`}
+            aria-label={sharing ? 'Stop sharing screen' : 'Share screen'}
+            title={sharing ? 'Stop sharing screen' : 'Share screen'}
+          >
+            {sharing ? <MonitorOff size={20} /> : <MonitorUp size={20} />}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleFullscreen()}
+            className={`${btnBase} bg-[#f0f2f5] text-[#111b21] dark:bg-[#2a3942] dark:text-[#e9edef]`}
+            aria-label="Fullscreen"
+            title="Fullscreen"
+          >
+            <Maximize size={20} />
+          </button>
           <button
             type="button"
             onClick={onEnd}

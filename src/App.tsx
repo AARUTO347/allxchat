@@ -174,7 +174,7 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
-            <Route path="/ai" element={<AiPage />} />
+            <Route path="/ai" element={<ProtectedRoute><AiPage /></ProtectedRoute>} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
           </Suspense>

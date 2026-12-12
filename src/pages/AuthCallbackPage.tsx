@@ -23,7 +23,7 @@ export function AuthCallbackPage() {
         if (mode === 'verifyEmail') {
           await applyActionCode(getAuthInstance(), code);
           if (!active) return;
-          navigate('/login', { replace: true });
+          navigate('/login?verified=1', { replace: true });
           return;
         }
 
