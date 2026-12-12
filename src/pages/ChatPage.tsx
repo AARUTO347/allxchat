@@ -32,6 +32,8 @@ import { usePresence } from '../hooks/usePresence';
 import { useMessages } from '../hooks/useMessages';
 import { clearConversationMessages } from '../lib/chatApi';
 import { useCall } from '../hooks/useCall';
+import { GroupCallRoom, isGroupCallConfigured } from '../components/calls/GroupCallRoom';
+import { Users } from 'lucide-react';
 import { CallModal } from '../components/chat/CallModal';
 import { cn } from '../lib/utils';
 import type { Profile } from '../types/chat';
@@ -72,6 +74,7 @@ function ChatWorkspace({ profile }: { profile: Profile }) {
     rejectIncoming,
     endActiveCall,
   } = useCall(activeConversation, profile.id);
+  const [groupCallOpen, setGroupCallOpen] = useState(false);
 
   useEffect(() => {
     setActiveId(conversationId || null);
@@ -200,6 +203,22 @@ function ChatWorkspace({ profile }: { profile: Profile }) {
           <ChatEmptyState />
         )}
         </Suspense>
+        {isGroupCallConfigured() && activeConversation?.is_group && (
+          <div className="flex flex-col border-l border-black/[0.06] dark:border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setGroupCallOpen((v) => !v)}
+              className="m-2 inline-flex items-center gap-2 self-end rounded-full bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-700"
+              aria-label={groupCallOpen ? 'Leave group call' : 'Join group call'}
+            >
+              <Users size={16} />
+              {groupCallOpen ? 'Leave group call' : 'Group call'}
+            </button>
+            {groupCallOpen && (
+              <GroupCallRoom conversation={activeConversation} profile={profile} />
+            )}
+          </div>
+        )}
       </main>
 
       {newChatOpen && (
