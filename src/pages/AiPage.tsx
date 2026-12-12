@@ -3,7 +3,7 @@ import { ArrowLeft, Send, Sparkles, Square, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { LoadingScreen } from '../components/ui/Primitives';
 import { getErrorMessage } from '../lib/errors';
-import { groqChatStream, isGroqConfigured, type GroqMessage } from '../lib/groq';
+import { groqChatStream, type GroqMessage } from '../lib/groq';
 import { formatMessageTime } from '../lib/time';
 import { cn } from '../lib/utils';
 import { useAuthStore } from '../stores/authStore';
@@ -177,7 +177,7 @@ export function AiPage() {
             AI Assistant
           </p>
           <p className="truncate text-xs text-[#667781] dark:text-[#8696a0]">
-            {isGroqConfigured() ? 'online · powered by Groq' : 'not configured — add VITE_GROQ_API_KEY'}
+            'online · powered by Groq'
           </p>
         </div>
       </header>
