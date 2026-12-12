@@ -65,3 +65,7 @@ Not verifiable in sandbox (honest PARTIAL/BLOCKED):
 | No exposed private credentials | PASS |
 
 Recommended final manual check by the owner (2 minutes, two phones): place a voice + video call between two real devices on different networks to confirm real-media quality and restrictive-NAT behavior (add TURN envs if one-way media appears).
+
+## Snapshot reconciliation (2026-12-13)
+
+A second audit report (`allxchat-main (1).zip`, no `DEBUG_AUDIT_REPORT.md` present in workspace) describes the **`main` branch snapshot**, which lacks the calling implementation entirely — all its "Critical" findings are accurate *for main* and already superseded on the deployed `security/allxchat-hardening` branch (WebRTC calls, B2 media, `(self)` media permissions, authenticated Groq proxy, SW push receiver). Two genuine leftovers from that audit **were** valid on the live branch and are now fixed (commit `20e290d`): `env.ts` env-only config check vs fallback config (now single-sourced in `env.ts`), and stale README media/docs claims. Its remaining items (Firestore migration, Firebase Storage adoption) are **not planned** — RTDB + B2 is the deliberate architecture (see ARCHITECTURE.md). The correct next step for that snapshot is to promote `security/allxchat-hardening` to `main` (Phase 1 of the repo-cleanup plan), not to patch the old zip.
