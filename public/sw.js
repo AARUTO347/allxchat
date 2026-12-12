@@ -96,6 +96,19 @@ self.addEventListener('push', (event) => {
   } catch {
     data = { body: event.data ? event.data.text() : '' };
   }
+  // userVisibleOnly subscriptions: ALWAYS show a notification, even for
+  // empty/silent payloads (browsers revoke silent-push subscriptions).
+  if (!data.title && !data.body) {
+    event.waitUntil(
+      self.registration.showNotification('ALLXCHAT', {
+        body: 'You have a new message.',
+        icon: scopeUrl('icon-192.png'),
+        tag: 'allxchat-silent',
+        data: { url: 'chat' },
+      }),
+    );
+    return;
+  }
   const title = data.title || 'ALLXCHAT';
   const icon = data.icon ? scopeUrl(data.icon) : scopeUrl('icon-192.png');
   const options = {
