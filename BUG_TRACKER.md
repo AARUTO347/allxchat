@@ -34,6 +34,10 @@ Statuses: **FIXED** (implemented + verified by automated checks), **PARTIAL** (i
 | V2/V3 | Medium | Recorder async-start race; no onerror/ended handling | PARTIAL (teardown hardened earlier; onerror/ended still absent) |
 | Bridge | Medium | No sender allowlist; UID leak; query token everywhere | FIXED (allowlist opt-in env; header-only except /qr) |
 | Lint | Medium | ESLint 10 crash | FIXED (pinned v9) |
+| UAT-CSP1 | Critical | RTDB long-polling fallback (`/.lp`, shard hosts `*.firebasedatabase.app`) blocked by CSP → sign-in/realtime hung where WebSocket unavailable | FIXED (script/frame/connect wildcards deployed; verified live) |
+| UAT-V1 | High | CallModal 500ms poll reassigned `srcObject`, freezing remote video at 0×0 | FIXED (assign-on-change + play; verified live both directions) |
+| UAT-B2 | High | Browser→B2 native upload CORS-blocked (bucket CORS applies to S3 API only) | FIXED (S3 SigV4 presigned PUT/GET + bucket CORS s3_put/post; verified upload/view/download live) |
+| UAT-AUTH | Medium | AuthCallback "Verification problem" on happy path (spent code / dropped params) | FIXED (tolerate spent codes; missing params → login) |
 
 ## Open / accepted limitations
 

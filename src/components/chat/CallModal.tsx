@@ -85,11 +85,18 @@ export function CallModal({
   useEffect(() => {
     if (!callHandle) return;
     const setupStreams = () => {
-      if (localVideoRef.current && callHandle.localStream) {
-        localVideoRef.current.srcObject = callHandle.localStream;
+      // Assign only when changed: reassigning srcObject resets playback of
+      // the remote element (verified live — remote video froze at 0x0).
+      // Tracks added later to the same MediaStream are picked up automatically.
+      const localEl = localVideoRef.current;
+      if (localEl && callHandle.localStream && localEl.srcObject !== callHandle.localStream) {
+        localEl.srcObject = callHandle.localStream;
+        localEl.play().catch(() => {});
       }
-      if (remoteVideoRef.current && callHandle.remoteStream) {
-        remoteVideoRef.current.srcObject = callHandle.remoteStream;
+      const remoteEl = remoteVideoRef.current;
+      if (remoteEl && callHandle.remoteStream && remoteEl.srcObject !== callHandle.remoteStream) {
+        remoteEl.srcObject = callHandle.remoteStream;
+        remoteEl.play().catch(() => {});
       }
     };
     setupStreams();
