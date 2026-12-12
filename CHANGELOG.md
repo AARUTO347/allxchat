@@ -1,14 +1,16 @@
-# Changelog
+# ALLXCHAT — Changelog
 
-## 1.1.0 — Security hardening (2026-11-09)
+## v2.0 (2026-12-13) — verification & hardening pass
+- Formatted prompt claims re-verified branch-by-branch (`main` snapshot vs deployed `security/allxchat-hardening`); superseded findings not re-applied.
+- `public/sw.js`: silent/empty pushes now always show a notification (userVisibleOnly compliance).
+- Hosting headers: `Cache-Control: no-cache` for `/index.html` (Firebase + Netlify).
+- Docs: REPAIR_PLAN, FINAL_AUDIT_REPORT, WEBRTC_SETUP, FIREBASE_SETUP, REMAINING_ISSUES; tracker/test-report status refresh.
+- Decisions (user-confirmed): keep Firebase public-config fallback; keep Backblaze B2 media (no Firebase Storage migration); keep Groq proxy-only flag; group calls BLOCKED pending SFU credentials.
 
-- RTDB rules rebuilt: typing indicators membership-gated, user-doc field whitelist (8 fields, typed), message type/size rules, `.indexOn(createdAt)`, `reactions` and `pushSubscriptions` subtrees, username claim `isString` hardening.
-- secure `storage.rules` ships for a future bucket (unused while media stays in RTDB).
-- Web Push subscription flow (VAPID public key) + service worker `push` event; sending needs the private key (documented).
-- Groq key moved server-side: Netlify/Vercel functions hold `GROQ_API_KEY`; client calls proxy first, dev fallback is dev-gated out of production bundles.
-- ESLint + CI quality gates (typecheck, lint, rules invariants, secret scan, tests, build).
-- Docs: README, SECURITY, ARCHITECTURE, FIREBASE_SETUP, DEPLOYMENT, TESTING, CONTRIBUTING, SECURITY_FINDINGS, IMPLEMENTATION_PLAN, AUDIT.
-
-## 1.0.0 — RTDB cutover
-
-Firestore + Storage removed; RTDB-only backend (conversations/messages/receipts/reactions); media as data URLs with client-side resize; doodle wallpaper + bubble tails; streaming AI chat page; WhatsApp bridge.
+## Prior (master-repair mission)
+- WebRTC 1:1 voice/video: busy/missed/cancel, global incoming mirror, ICE-restart renegotiation, screen share, camera switch, connection phases, call logs.
+- Media: B2 S3-presigned upload/download (≤50 MB), bucket CORS, signed-URL cache, blob downloads, in-app viewers.
+- Realtime: snapshot-signature propagation (reactions/deletes/receipts), pagination merge, listener pruning.
+- Auth: verification reload flow, username claim rollback, callback spent-code tolerance, `/ai` protection.
+- Security: `(self)` media Permissions-Policy ×3 hosts, CSP RTDB transport hosts, Groq token auth, TURN credentials function (server env only), RTDB content-immutability guard, secret-scan allowlist, CI least-privilege.
+- Push: hashed subscription keys, resync, sign-out unsubscribe. Background sending remains BLOCKED (no sender credentials).

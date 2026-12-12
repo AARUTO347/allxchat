@@ -55,3 +55,8 @@ Statuses: **FIXED** (implemented + verified by automated checks), **PARTIAL** (i
 ## Verification
 
 See TEST_REPORT.md for executed checks and honest PASS/PARTIAL/BLOCKED statuses per feature.
+
+## v2.0 addendum (2026-12-13)
+- SW silent-push guard + index no-cache headers: FIXED (deployed).
+- Snapshot audit claims re-verified: all "Critical" items already superseded on this branch; `env.ts`/README leftovers fixed in `20e290d`.
+- Decisions (user-confirmed): keep public-config fallback, keep B2 (no Firebase Storage migration), keep Groq proxy-only flag, group calls BLOCKED pending SFU.

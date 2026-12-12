@@ -1,48 +1,25 @@
 # ALLXCHAT — Firebase Setup
 
-Project: **allxchat-12a8b** (Spark, no billing). Region for RTDB: `asia-southeast1`.
+Project: `allxchat-12a8b` (Spark). Services in use: **Auth + Realtime Database only**. Firestore and Firebase Storage are **not used** (media blobs live in Backblaze B2; see ARCHITECTURE.md). The web API key is a public client identifier — security comes from Auth + rules + serverless verification.
 
-## 1. Console basics (one-time clicks)
+## 1. Authentication
+- Providers: Email/Password + Google.
+- Authorized domains: `allxchat-12a8b.web.app`, `allxchat-12a8b.firebaseapp.com`, `allxchat.netlify.app`, `aaruto347.github.io`, `localhost`.
+- Email verification enforced by route guard; sign-in re-checks `emailVerified` server-side.
 
-- **Authentication → Sign-in methods**: enable **Email/Password** ✓ and **Google** (needed for Google sign-in).
-- **Authentication → Settings → Authorized domains**: add every hosting domain you serve, e.g.
-  ```
-  allxchat-12a8b.web.app
-  allxchat.netlify.app
-  aaruto347.github.io
-  *.vercel.app
-  ```
-  Firebase auto-authorizes `*.web.app` and `*.firebaseapp.com` by default; custom domains (Netlify/GitHub/Vercel) must be added manually — missing entries surface as `auth/internal-error` in the app.
-- **Web Push certificates**: optionally generate a VAPID keypair here (Cloud Messaging → Web Push certificates). The public half goes to `VITE_VAPID_PUBLIC_KEY`; the private half belongs in the bridge's `.env` (`WEB_PUSH_PRIVATE_KEY`) — never in the repo.
-- **Realtime Database**: already provisioned. Lock mode default is fine; rules in `database.rules.json` are what matter.
-- **Firebase Storage**: SKIP (app uses RTDB data URLs; there is **no Firestore** anywhere in this project — the backend is RTDB + Auth only). A secure `storage.rules` file ships with the repo for a future bucket, but `firebase.json` intentionally has **no `storage` target**: the Spark project has no bucket initialized (that requires a billing upgrade + a console click), so `firebase deploy --only storage` cannot work today. To enable storage later: upgrade the project, initialize the bucket (Console → Storage → Get started), then add `"storage": { "rules": "storage.rules" }` to `firebase.json` and deploy.
+## 2. Realtime Database
+- URL: `https://allxchat-12a8b-default-rtdb.asia-southeast1.firebasedatabase.app`
+- Rules file: `database.rules.json` (deploy: `npx firebase-tools@15 deploy --only database --project allxchat-12a8b`). Membership-gated conversations/messages/typing/calls/incomingCalls; non-senders cannot change content; writer-scoped ICE candidates and reactions. Run `npm run check:rules` before every deploy. **Never deploy public (`true`) rules.**
+- No emulator suite yet — rules are statically invariant-checked only (see REMAINING_ISSUES.md).
 
-## 2. Client config (`.env.local`, gitignored)
+## 3. Client configuration
+Resolved in `src/lib/env.ts` (single source; env vars win, public-config fallback for env-less builds). Required `VITE_FIREBASE_*` — see `.env.example`. Set them in Netlify/Vercel env for builds that should not rely on the fallback.
 
-```env
-VITE_FIREBASE_API_KEY=...
-VITE_FIREBASE_AUTH_DOMAIN=<project>.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=allxchat-12a8b
-VITE_FIREBASE_STORAGE_BUCKET=allxchat-12a8b.firebasestorage.app
-VITE_FIREBASE_MESSAGING_SENDER_ID=...
-VITE_FIREBASE_APP_ID=1:...:web:...
-VITE_FIREBASE_MEASUREMENT_ID=G-...
-VITE_GROQ_API_KEY=gsk_...        # dev-only fallback; production uses the serverless proxy
-VITE_VAPID_PUBLIC_KEY=B...        # public key — safe to embed (enables push subscribe)
-```
+## 4. Serverless functions (Netlify)
+`groq` (Groq proxy), `b2-sign-upload` / `b2-sign-download` / `b2-delete` (B2 presigning), `turn-credentials`. All verify Firebase ID tokens via Identity Toolkit `accounts:lookup`; B2 functions additionally verify conversation membership via RTDB REST with the caller's token. Server envs: `GROQ_API_KEY`, `B2_KEY_ID`, `B2_APP_KEY`, `B2_BUCKET_ID`, `B2_BUCKET_NAME`, `B2_ENDPOINT`, optional `TURN_*`.
 
-`VITE_`-prefixed Firebase web keys are **public by design**; protect the project with rules, not secrecy. Never put Admin SDK credentials or Groq server keys behind a `VITE_` prefix.
+## 5. Backblaze B2 (media)
+Private bucket (e.g. `allxchat-media`), SSE-B2, bucket-scoped App Key, CORS for app origins with `s3_get/head/put/post`. RTDB stores `filePath = b2:{bucket}:{key}` + metadata ≤50 MB. Legacy `data:` attachments remain readable.
 
-## 3. Rules deployment
-
-```bash
-npx firebase-tools deploy --only database --project allxchat-12a8b
-```
-
-Creates nothing new after initial setup; only edits `database.rules.json` live rules.
-
-## 4. Limits you should know (Spark plan)
-
-- RTDB 10 MB per value; our file cap is 5 MB (≈6.7 MB base64).
-- No Cloud Functions on Spark → message-rate throttling, push delivery from background, and true attachment streaming are not available. `storage.rules` + bridge cover the practical needs.
-- `.indexOn` on messages mitigates read amplification; message pages are capped at 50/200 reads per query.
+## 6. Push (BLOCKED)
+Subscriptions are stored at `pushSubscriptions/{uid}/{sha256(endpoint)}`. **Sending** requires a service account (Netlify function or Cloud Functions on Blaze) + `VAPID_PRIVATE_KEY` server env. Until then only in-app notifications (tab hidden) work. RTDB rules deny reading others' subscriptions by design.
