@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ALLXCHAT</title>
+    <script>
+      // GitHub Pages has no SPA rewrites. Deep links/refreshes land here as a
+      // real 404; bounce to the app root with the path preserved so the SPA
+      // router restores it (see src/main.tsx boot handling).
+      (function () {
+        var base = '/allxchat/';
+        var path = window.location.pathname;
+        var rest = path.indexOf(base) === 0 ? path.slice(base.length) : path.replace(/^\//, '');
+        var target = base + '?p=' + encodeURIComponent('/' + rest + window.location.search + window.location.hash);
+        window.location.replace(target);
+      })();
+    </script>
+  </head>
+  <body>
+    <p>Redirecting to ALLXCHAT…</p>
+  </body>
+</html>
