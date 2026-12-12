@@ -26,3 +26,7 @@ project_name_max_main.txt
 gh-pages-export/
 gh-pages-allxchat.zip
 dist-pages/
+
+# Release archives staged from the workspace root (never commit project zips)
+*.zip
+!public/*.zip

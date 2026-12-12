@@ -5,6 +5,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { AlertTriangle, Database, ExternalLink, LogOut, RefreshCw } from 'lucide-react';
@@ -35,6 +36,7 @@ import { useAuthStore } from './stores/authStore';
 import { useTheme } from './hooks/useTheme';
 import { isFirebaseConfigured } from './lib/env';
 import { registerServiceWorker } from './lib/notifications';
+import { registerWebMCPTools, unregisterWebMCPTools } from './lib/webmcp';
 import { unlockAudio } from './lib/sounds';
 import { initFirebaseAnalytics } from './lib/firebase';
 import { useSettingsStore } from './stores/settingsStore';
@@ -83,6 +85,15 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
 }
 
 function AppBootstrap() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    void registerWebMCPTools(navigate).catch(() => undefined);
+    return () => unregisterWebMCPTools();
+  }, [navigate]);
+  return <AppBootstrapInner />;
+}
+
+function AppBootstrapInner() {
   const initialize = useAuthStore((state) => state.initialize);
   const theme = useSettingsStore((state) => state.theme);
   useTheme();
@@ -91,6 +102,7 @@ function AppBootstrap() {
     void initialize();
     void initFirebaseAnalytics();
     void registerServiceWorker();
+    void registerWebMCPTools((path) => window.location.assign(path)).catch(() => undefined);
     const unlock = () => void unlockAudio();
     window.addEventListener('pointerdown', unlock, { once: true });
     return () => window.removeEventListener('pointerdown', unlock);
