@@ -6,7 +6,8 @@
     <script>
       // GitHub Pages has no SPA rewrites. Deep links/refreshes land here as a
       // real 404; bounce to the app root with the path preserved so the SPA
-      // router restores it (see src/main.tsx boot handling).
+      // router restores it (see src/main.tsx boot handling). Handles both
+      // /allxchat/chat/... and bare /chat/... navigations.
       (function () {
         var base = '/allxchat/';
         var path = window.location.pathname;

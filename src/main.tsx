@@ -12,7 +12,14 @@ try {
   if (restored && restored.startsWith('/')) {
     params.delete('p');
     const qs = params.toString();
-    window.history.replaceState(null, '', restored + (qs ? `?${qs}` : '') + window.location.hash);
+    const base = import.meta.env.BASE_URL || '/';
+    // 404.html may hand back a bare path (/chat/...) that lost the subpath
+    // prefix; re-join it under BASE_URL so basename routing matches.
+    let target = restored;
+    if (base !== '/' && !target.startsWith(base)) {
+      target = `${base.replace(/\/$/, '')}${target.startsWith('/') ? target : `/${target}`}`;
+    }
+    window.history.replaceState(null, '', target + (qs ? `?${qs}` : '') + window.location.hash);
   }
 } catch {
   // non-fatal: router will handle the current URL as-is
