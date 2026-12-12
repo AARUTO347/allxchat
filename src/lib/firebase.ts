@@ -4,26 +4,10 @@ import { getDatabase, type Database as RtdbDatabase } from 'firebase/database';
 import type { Analytics } from 'firebase/analytics';
 import { ref, set, update } from 'firebase/database';
 
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyAxuFQi5bSJ-viRUMGmmz9L1jUoEd3MpKw',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'allxchat-12a8b.firebaseapp.com',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'allxchat-12a8b',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'allxchat-12a8b.firebasestorage.app',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '957810935774',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:957810935774:web:dca862433fdfacc386ff4f',
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-XCCD1MXJ38',
-  databaseURL:
-    'https://allxchat-12a8b-default-rtdb.asia-southeast1.firebasedatabase.app',
-};
+// Config resolution lives in env.ts (env vars with public-config fallback).
+import { firebaseWebConfig, missingFirebaseKeys } from './env';
 
-export const missingFirebaseKeys: string[] = [
-  !firebaseConfig.apiKey && 'VITE_FIREBASE_API_KEY',
-  !firebaseConfig.authDomain && 'VITE_FIREBASE_AUTH_DOMAIN',
-  !firebaseConfig.projectId && 'VITE_FIREBASE_PROJECT_ID',
-  !firebaseConfig.storageBucket && 'VITE_FIREBASE_STORAGE_BUCKET',
-  !firebaseConfig.messagingSenderId && 'VITE_FIREBASE_MESSAGING_SENDER_ID',
-  !firebaseConfig.appId && 'VITE_FIREBASE_APP_ID',
-].filter(Boolean) as string[];
+const firebaseConfig = firebaseWebConfig;
 
 if (missingFirebaseKeys.length) {
   console.warn(
