@@ -93,6 +93,10 @@ check('calls: status enum includes cancelled',
 const incoming = rules?.incomingCalls?.$uid;
 check('incomingCalls: read is owner-only',
   typeof incoming?.['.read'] === 'string' && incoming['.read'].includes('auth.uid == $uid'));
+check('pushJobs: read requires membership',
+  typeof rules?.pushJobs?.$cid?.$jobId?.['.read'] === 'string' && rules.pushJobs.$cid.$jobId['.read'].includes('participantIds'));
+check('pushJobs: create requires createdBy == auth.uid',
+  typeof rules?.pushJobs?.$cid?.$jobId?.['.write'] === 'string' && rules.pushJobs.$cid.$jobId['.write'].includes('participantIds') && rules.pushJobs.$cid.$jobId['.write'].includes("newData.child('createdBy').val() == auth.uid"));
 check('incomingCalls: write requires caller is participant',
   typeof incoming?.$callId?.['.write'] === 'string' && incoming.$callId['.write'].includes('participantIds'));
 check('messages: non-senders cannot change content',

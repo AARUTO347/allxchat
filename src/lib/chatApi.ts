@@ -382,6 +382,29 @@ export async function insertMessage(input: InsertMessageInput): Promise<ChatMess
     [`conversations/${input.conversationId}/updatedAt`]: now,
   } satisfies Record<string, unknown>);
 
+  // Background-push wakeup jobs (best-effort): the scheduled push-sender
+  // drains pushJobs/{cid} for participants other than the sender. Failures
+  // never fail the send itself.
+  if (!existing) {
+    try {
+      const recipients = participantList(conversation).filter((id) => id !== input.senderId);
+      if (recipients.length > 0) {
+        const jobs: Record<string, unknown> = {};
+        recipients.slice(0, 100).forEach((recipientId) => {
+          jobs[`pushJobs/${input.conversationId}/${messageId}_${recipientId}`] = {
+            conversationId: input.conversationId,
+            recipientId,
+            createdBy: input.senderId,
+            createdAt: now,
+          };
+        });
+        await update(ref(db), jobs).catch(() => undefined);
+      }
+    } catch {
+      // best-effort only
+    }
+  }
+
   const afterSnap = await get(
     ref(db, `conversations/${input.conversationId}/messages/${messageId}`),
   );

@@ -79,6 +79,43 @@ export const handler = async () => {
   let sent = 0;
   let pruned = 0;
   try {
+    // Drain participant-written delivery jobs first (bot must be able to
+    // read pushSubscriptions of recipients — bot token rules apply).
+    const jobsRoot = await rtdbGet('pushJobs', token).catch(() => null);
+    if (jobsRoot && typeof jobsRoot === 'object') {
+      for (const [cid, jobs] of Object.entries(jobsRoot).slice(0, 50)) {
+        if (!jobs || typeof jobs !== 'object') continue;
+        for (const [jobId, job] of Object.entries(jobs).slice(0, 100)) {
+          const recipientId = job?.recipientId;
+          if (!recipientId) continue;
+          const subs = await rtdbGet(`pushSubscriptions/${recipientId}`, token).catch(() => null);
+          if (subs) {
+            for (const sub of Object.values(subs)) {
+              if (!sub?.endpoint || !sub?.p256dh || !sub?.auth) continue;
+              try {
+                await webpush.sendNotification(
+                  { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+                  JSON.stringify({
+                    title: 'ALLXCHAT',
+                    body: 'You have a new message.',
+                    url: `chat/${cid}`,
+                    tag: `allxchat-${cid}`,
+                  }),
+                  { TTL: 120 },
+                );
+                sent += 1;
+              } catch (err) {
+                if (err?.statusCode === 404 || err?.statusCode === 410) pruned += 1;
+              }
+            }
+          }
+          // Delete only if the bot is the creator (rules); otherwise leave
+          // for the creator's client cleanup — never fail the run.
+          await fetch(`${RTDB_URL}/pushJobs/${cid}/${jobId}.json?auth=${encodeURIComponent(token)}`, { method: 'DELETE' }).catch(() => undefined);
+        }
+      }
+    }
+
     const mine = await rtdbGet(`userConversations/${process.env.PUSH_BOT_UID || ''}`, token);
     const cids = mine ? Object.keys(mine) : [];
     for (const cid of cids.slice(0, 50)) {

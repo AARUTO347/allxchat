@@ -215,6 +215,15 @@
           ".validate": "newData.exists() == false || (newData.hasChildren(['conversationId', 'callerId', 'type', 'createdAt']) && (newData.child('type').val() == 'voice' || newData.child('type').val() == 'video') && newData.child('conversationId').isString() && newData.child('callerId').isString() && newData.child('createdAt').isString())"
         }
       }
+    },
+    "pushJobs": {
+      "$cid": {
+        "$jobId": {
+          ".read": "auth != null && root.child('conversations').child($cid).child('participantIds').child(auth.uid).exists()",
+          ".write": "auth != null && root.child('conversations').child($cid).child('participantIds').child(auth.uid).exists() && ((!data.exists() && newData.exists() && newData.child('createdBy').val() == auth.uid && newData.child('recipientId').isString() && newData.child('conversationId').val() == $cid) || (data.exists() && !newData.exists() && data.child('createdBy').val() == auth.uid))",
+          ".validate": "newData.exists() == false || (newData.hasChildren(['conversationId', 'recipientId', 'createdBy', 'createdAt']) && newData.child('conversationId').val() == $cid && newData.child('createdBy').isString() && newData.child('recipientId').isString() && newData.child('createdAt').isString())"
+        }
+      }
     }
   }
 }
