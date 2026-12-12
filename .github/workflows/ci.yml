@@ -5,6 +5,16 @@ on:
     branches: [main, security/**]
   pull_request:
 
+# Least privilege: CI only reads the repo. Push/deploy jobs would declare
+# their own narrower permissions explicitly.
+permissions:
+  contents: read
+
+# Cancel superseded runs on the same ref to save minutes and avoid stale-signal confusion.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
     runs-on: ubuntu-latest
@@ -21,12 +31,16 @@ jobs:
         run: npm run lint
       - name: Rules invariants
         run: npm run check:rules
-      - name: Secret scan
-        run: npm run secrets
       - name: Unit tests
         run: npm run test
       - name: Production build
         run: npm run build
+      # Secret scan runs last so a scanner false-positive can never mask
+      # typecheck/test/build signal (it still fails the job when it hits).
+      - name: Secret scan
+        run: npm run secrets
+      - name: Dependency audit (informational)
+        run: npm audit --omit=dev --audit-level=high || true
 
   firebase-rules:
     runs-on: ubuntu-latest

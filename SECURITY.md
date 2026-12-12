@@ -1,33 +1,30 @@
-# ALLXCHAT — Security Model & User Guide
+# Security Policy — ALLXCHAT
 
-**ALLXCHAT — Made by AARUTO.** Real-time chat for individuals and groups, powered by Firebase (Auth + Realtime Database) with AI assistance over Groq.
+## Reporting a vulnerability
 
-## What ALLXCHAT protects
+Please report suspected vulnerabilities privately to the repository owner via GitHub Security Advisories (Security tab → "Report a vulnerability") or by email to the developer. Include reproduction steps, affected origin(s), and impact. Do not open a public issue for exploitable flaws.
 
-- **Your account** — only you can read/write your own profile fields (`users/{uid}` is a strict 8-field whitelist, `createdAt` is immutable).
-- **Your conversations** — only participants (by `participantIds`) can read or write them; creates require being a participant; deletes are creator-only; group membership/role changes are admin-only; self-promotion to admin is denied by rules.
-- **Your typing/presence** — `typing/{cid}/{uid}` is readable/writable only by conversation members and the typing user themselves; `presence/{uid}` is readable by signed-in users but writable only by its owner.
-- **Your messages** — senders are validated server-side, core fields are immutable after creation, file size is capped at 5 MB server-side, receipts/reactions can only be written for your own uid.
-- **Your push subscriptions** — stored under `pushSubscriptions/{uid}`, strictly owner-scoped.
+Please do not test against other users' accounts or data. Use your own test accounts only.
 
-## Hard rules worth knowing (denials are silent and immediate)
+## Supported surfaces
 
-- Client edit of `createdBy`, `isGroup`, `directKey`, `createdAt` → rejected.
-- Reading any conversation you're not in → denied (no data returned).
-- Client-created `system` messages → rejected.
+- `https://allxchat-12a8b.web.app` (Firebase Hosting, primary)
+- `https://allxchat.netlify.app` (Netlify + serverless functions)
+- `https://aaruto347.github.io/allxchat/` (GitHub Pages static mirror)
 
-## What ALLXCHAT does NOT do
+Backends: Firebase Auth + Realtime Database (`allxchat-12a8b`), Backblaze B2 private bucket for media blobs, Groq via authenticated server proxy.
 
-- No admin dashboard, no moderator tooling — all roles are `admin` / `member`.
-- Unverified-email users cannot sign in (enforced client-side; denormalization documented in `SECURITY_FINDINGS.md`).
-- Push notifications: subscriptions are captured with a VAPID public key (client-side only); **sending** requires the VAPID **private** key, which is never committed. Rotate it if ever exposed; the app stays fully usable without push.
+## Security posture (summary)
 
-## Containment
+- **AuthZ in rules, not just UI**: RTDB rules require conversation membership; non-senders cannot alter message content/file fields; calls and the global incoming-call mirror are participant/caller-scoped (see `FIREBASE_SECURITY_AUDIT.md`).
+- **Media**: browser → B2 direct upload only after a Netlify function verifies Firebase ID token + conversation membership (S3 SigV4 presigned URLs, 5-minute TTL). Bucket is private; CORS restricted to app origins. Legacy base64 attachments predate B2 and remain readable by design.
+- **AI proxy**: Groq key lives only in server env; requests require a Firebase ID token; client `system` messages are rejected; output tokens capped.
+- **TURN**: credentials are issued by an authenticated server function (`turn-credentials`); no TURN secrets in the client bundle.
+- **Headers**: strict CSP (`script-src 'self'` + explicit hosts, `object-src 'none'`, `frame-ancestors 'none'`), `Permissions-Policy: camera=(self), microphone=(self), display-capture=(self), geolocation=()` on Firebase/Netlify/Vercel (GitHub Pages cannot set headers).
+- **Repo hygiene**: CI enforces typecheck/lint/rules-invariants/tests/secret-scan (public Firebase web key allowlisted — it is a public client identifier, not a secret). Real secrets (Groq, B2 App Key, TURN, VAPID private) exist only in host environment variables.
 
-Rate limiting is enforced where RTDB can express it (types, sizes, immutability, write scopes). Time-based throttling (message bursts, failed auth attempts) and path/file-size abuse are platform-account level and should be added via Firebase App Check + Cloud Functions (requires Blaze). See `IMPLEMENTATION_PLAN.md`.
+## Known limitations (documented, not vulnerabilities per se)
 
-## Reporting
-
-Report suspected vulnerabilities privately to the owner (AARUTO) with:
-1. Affected route/UID, 2. Reproduction steps, 3. Impact assessment.
-Please do not post exploits publicly.
+- `users/` is readable by any authenticated user (people search); do not store sensitive data in public profile fields (`about` is visible to signed-in users).
+- Clear-chat deletes shared history for all participants (by design in the current schema).
+- Background push delivery is not wired (subscriptions are stored; no sender configured).
