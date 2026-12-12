@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { onValue, ref, set, update } from 'firebase/database';
+import { onDisconnect, onValue, ref, set, update } from 'firebase/database';
 import { getRtdb, markPresenceOffline } from '../lib/firebase';
 import { useChatStore } from '../stores/chatStore';
 import type { PresenceMap, Profile } from '../types/chat';
@@ -31,6 +31,19 @@ export function usePresence(profile: Profile): void {
     const connectedRef = ref(rtdb, '.info/connected');
     const unsubscribeConnected = onValue(connectedRef, (snapshot) => {
       if (disposed || snapshot.val() !== true) return;
+      // Crash-safe: server marks us offline if this connection drops
+      // (tab kill/crash/network loss), even if pagehide cleanup never runs.
+      void onDisconnect(presenceRef).set({
+        isOnline: false,
+        displayName: profile.display_name,
+        lastSeen: new Date().toISOString(),
+        updatedAt: Date.now(),
+      });
+      void onDisconnect(ref(rtdb, `users/${profile.id}`)).update({
+        isOnline: false,
+        lastSeen: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
       void set(presenceRef, {
         isOnline: true,
         displayName: profile.display_name,
@@ -79,6 +92,10 @@ export function usePresence(profile: Profile): void {
 
     return () => {
       disposed = true;
+      // Cancel disconnect handlers: this cleanup writes offline itself, and
+      // a stale handler would fire on the NEXT socket drop for this session.
+      void onDisconnect(presenceRef).cancel();
+      void onDisconnect(ref(rtdb, `users/${profile.id}`)).cancel();
       window.clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', handleVisible);
       window.removeEventListener('pagehide', handlePageHide);

@@ -7,6 +7,12 @@
 - Docs: REPAIR_PLAN, FINAL_AUDIT_REPORT, WEBRTC_SETUP, FIREBASE_SETUP, REMAINING_ISSUES; tracker/test-report status refresh.
 - Decisions (user-confirmed): keep Firebase public-config fallback; keep Backblaze B2 media (no Firebase Storage migration); keep Groq proxy-only flag; group calls BLOCKED pending SFU credentials.
 
+## Post-v2.0 (2026-12-13) — next-things pass
+- **WebMCP**: agent tools via `navigator.modelContext` (signed-in gated, read/navigate/summarize only) — see `WEBMCP_SETUP.md`. `tools=(self)` Permissions-Policy.
+- **Repo hygiene**: `main` promoted (fast-forward + removal commit for AARUESP/AUTAI zips and `inspect2.ps1`); `*.zip` gitignored; both branches at same tree.
+- **Crash-safety**: RTDB `onDisconnect` cleanup for presence (self + users doc) and typing nodes.
+- **Audio devices**: `enumerateDevices` picker in CallModal; `deviceId` constraints with Overconstrained fallback; mid-call `switchAudioDevice`.
+
 ## Prior (master-repair mission)
 - WebRTC 1:1 voice/video: busy/missed/cancel, global incoming mirror, ICE-restart renegotiation, screen share, camera switch, connection phases, call logs.
 - Media: B2 S3-presigned upload/download (≤50 MB), bucket CORS, signed-URL cache, blob downloads, in-app viewers.

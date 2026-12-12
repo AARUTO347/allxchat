@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onValue, ref, set, remove } from 'firebase/database';
+import { onDisconnect, onValue, ref, set, remove } from 'firebase/database';
 import { getRtdb } from '../lib/firebase';
 import type { Profile } from '../types/chat';
 
@@ -33,11 +33,20 @@ export function useTyping(
     return ref(getRtdb(), `typing/${conversationId}/${profileRef.current.id}`);
   }, [conversationId]);
 
+  const disconnectArmedRef = useRef<string | null>(null);
+
   const sendTyping = useCallback(
     (isTyping: boolean) => {
       const node = typingRef();
       if (!node) return;
       if (isTyping) {
+        // Arm server-side removal once per conversation so a crash/kill
+        // cannot leave a stale "typing…" node behind.
+        const key = `${conversationId}:${profileRef.current?.id || ''}`;
+        if (disconnectArmedRef.current !== key) {
+          disconnectArmedRef.current = key;
+          void onDisconnect(node).remove();
+        }
         void set(node, {
           displayName: profileRef.current?.display_name || 'Someone',
           updatedAt: Date.now(),
@@ -46,7 +55,7 @@ export function useTyping(
         void remove(node).catch(() => undefined);
       }
     },
-    [typingRef],
+    [typingRef, conversationId],
   );
 
   const stopTyping = useCallback(() => {

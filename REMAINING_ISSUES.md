@@ -14,9 +14,11 @@
 ## OPEN (known limitations)
 8. Client-clock timestamps — skewed sender clocks can skew ordering/unread edges. Server timestamps would require query changes.
 9. Clear-chat deletes shared history for all participants (schema-level; per-user visibility is the fix).
-10. Presence can ghost after browser crash (no `onDisconnect`); heartbeat staleness mitigates in UI fallbacks.
+10. ~~Presence ghosts after crash~~ FIXED (RTDB `onDisconnect` offline handlers for presence + users doc; typing nodes too).
 11. People search scans `users/` (fine at small scale; needs an index/search service at scale).
 12. RTDB rules have static invariant checks only — no emulator test suite.
-13. Audio-device selection (`enumerateDevices`) not implemented; browser-default device used.
-14. `main` branch still holds the old snapshot (AARUESP zips etc.) — promote `security/allxchat-hardening` → `main` to retire it (cleanup plan Phase 1; history purge optional Phase 2).
+13. ~~Audio-device selection missing~~ FIXED (CallModal mic picker via `enumerateDevices` + mid-call track replacement).
+14. ~~`main` polluted~~ FIXED (promoted; AARUESP/AUTAI zips + inspect2.ps1 removed from tree; blobs remain in history — purge needs filter-repo + force-push, not done by default).
 15. WhatsApp bridge local session depends on upstream `whatsapp-web.js` compatibility; sidecar is hardened but undeployed by design.
+
+16. WebMCP tools are read/navigate/summarize only — a send-message tool needs consequential-confirmation design (deliberately deferred).

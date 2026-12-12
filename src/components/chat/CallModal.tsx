@@ -14,12 +14,15 @@ import {
 } from 'lucide-react';
 import { Modal } from '../ui/Primitives';
 import {
+  listAudioInputDevices,
   startScreenShare,
   stopScreenShare,
+  switchAudioDevice,
   switchCamera,
   type CallHandle,
   type CallType,
   type ConnectionPhase,
+  type MediaDeviceOption,
 } from '../../lib/calls';
 import toast from 'react-hot-toast';
 
@@ -69,6 +72,8 @@ export function CallModal({
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [muted, setMuted] = useState(false);
+  const [audioDevices, setAudioDevices] = useState<MediaDeviceOption[]>([]);
+  const [selectedAudioDevice, setSelectedAudioDevice] = useState<string>('');
   const [videoOff, setVideoOff] = useState(false);
   const [duration, setDuration] = useState(0);
   const [sharing, setSharing] = useState(false);
@@ -110,6 +115,31 @@ export function CallModal({
     const timer = setInterval(() => setDuration((d) => d + 1), 1000);
     return () => clearInterval(timer);
   }, [open, isIncoming, connectionPhase]);
+
+  useEffect(() => {
+    if (!open || isIncoming) return;
+    let active = true;
+    void listAudioInputDevices().then((devices) => {
+      if (active) setAudioDevices(devices);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, isIncoming, callHandle?.callId]);
+
+  const handleSelectAudioDevice = async (deviceId: string) => {
+    setSelectedAudioDevice(deviceId);
+    if (!callHandle || !deviceId || busyAction) return;
+    setBusyAction(true);
+    try {
+      await switchAudioDevice(callHandle, deviceId);
+      toast.success('Microphone switched.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to switch microphone.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
 
   const formatDuration = (s: number) => {
     const m = Math.floor(s / 60);
@@ -308,6 +338,23 @@ export function CallModal({
           >
             {muted ? <MicOff size={20} /> : <Mic size={20} />}
           </button>
+          {audioDevices.length > 1 && (
+            <select
+              value={selectedAudioDevice}
+              onChange={(e) => void handleSelectAudioDevice(e.target.value)}
+              disabled={busyAction}
+              className="h-12 max-w-[180px] rounded-full bg-[#f0f2f5] px-3 text-sm text-[#111b21] outline-none dark:bg-[#2a3942] dark:text-[#e9edef]"
+              aria-label="Microphone"
+              title="Microphone"
+            >
+              <option value="">Microphone (default)</option>
+              {audioDevices.map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
+          )}
           {callType === 'video' && (
             <>
               <button

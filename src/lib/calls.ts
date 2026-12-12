@@ -49,6 +49,93 @@ export interface IncomingCallEntry {
 
 export interface CallOptions {
   onConnectionState?: (phase: ConnectionPhase) => void;
+  audioDeviceId?: string;
+  videoDeviceId?: string;
+}
+
+export interface MediaDeviceOption {
+  deviceId: string;
+  label: string;
+  kind: MediaDeviceKind;
+}
+
+export async function listAudioInputDevices(): Promise<MediaDeviceOption[]> {
+  try {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    let n = 0;
+    return devices
+      .filter((d) => d.kind === 'audioinput')
+      .map((d) => ({
+        deviceId: d.deviceId,
+        label: d.label || `Microphone ${++n}`,
+        kind: d.kind,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function buildConstraints(
+  type: CallType,
+  opts?: CallOptions,
+): MediaStreamConstraints {
+  const audio: MediaTrackConstraints | boolean = opts?.audioDeviceId
+    ? { deviceId: { exact: opts.audioDeviceId } }
+    : true;
+  if (type !== 'video') return { audio, video: false };
+  const video: MediaTrackConstraints = opts?.videoDeviceId
+    ? { deviceId: { exact: opts.videoDeviceId }, width: { ideal: 640 }, height: { ideal: 480 } }
+    : { width: 640, height: 480, facingMode: 'user' };
+  return { audio, video };
+}
+
+async function getMediaWithFallback(type: CallType, opts?: CallOptions): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia(buildConstraints(type, opts));
+  } catch (err) {
+    const name = (err as { name?: string })?.name;
+    // Stale/unplugged device selection: retry with defaults instead of failing.
+    if (name === 'OverconstrainedError' && (opts?.audioDeviceId || opts?.videoDeviceId)) {
+      return navigator.mediaDevices.getUserMedia(buildConstraints(type));
+    }
+    throw err;
+  }
+}
+
+// Replace the outgoing microphone track mid-call (device picker).
+export async function switchAudioDevice(handle: CallHandle, deviceId: string): Promise<void> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { deviceId: { exact: deviceId } },
+    video: false,
+  });
+  const track = stream.getAudioTracks()[0];
+  if (!track) {
+    stream.getTracks().forEach((t) => t.stop());
+    throw new Error('No audio track was captured.');
+  }
+  const sender = handle.peerConnection.getSenders().find((s) => s.track?.kind === 'audio');
+  if (!sender) {
+    throw new Error('No outgoing audio track to replace.');
+  }
+  await sender.replaceTrack(track);
+  handle.localStream.getAudioTracks().forEach((t) => {
+    if (t !== track) {
+      try {
+        handle.localStream.removeTrack(t);
+      } catch {
+        // ignore
+      }
+      try {
+        t.stop();
+      } catch {
+        // ignore
+      }
+    }
+  });
+  if (!handle.localStream.getAudioTracks().includes(track)) {
+    handle.localStream.addTrack(track);
+  }
 }
 
 const FALLBACK_ICE_SERVERS: RTCIceServer[] = [
@@ -275,12 +362,7 @@ export async function initiateCall(
   const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const callRef = ref(db, `calls/${conversationId}/${callId}`);
 
-  const constraints: MediaStreamConstraints =
-    type === 'video'
-      ? { audio: true, video: { width: 640, height: 480, facingMode: 'user' } }
-      : { audio: true, video: false };
-
-  const localStream = await navigator.mediaDevices.getUserMedia(constraints);
+  const localStream = await getMediaWithFallback(type, opts);
   const iceServers = await fetchIceServers();
   const pc = new RTCPeerConnection({ iceServers });
   localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
@@ -423,12 +505,7 @@ export async function acceptCall(
   const callData = snap.val() as CallDoc;
   if (callData.status !== 'ringing') throw new Error('This call has already ended.');
 
-  const constraints: MediaStreamConstraints =
-    type === 'video'
-      ? { audio: true, video: { width: 640, height: 480, facingMode: 'user' } }
-      : { audio: true, video: false };
-
-  const localStream = await navigator.mediaDevices.getUserMedia(constraints);
+  const localStream = await getMediaWithFallback(type, opts);
   const iceServers = await fetchIceServers();
   const pc = new RTCPeerConnection({ iceServers });
   localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
