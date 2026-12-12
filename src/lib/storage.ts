@@ -61,20 +61,6 @@ async function postJson(urls: string[], body: unknown): Promise<Record<string, u
   throw lastError || new Error('Unable to reach storage service.');
 }
 
-async function sha1Hex(file: File): Promise<string> {
-  if (typeof crypto === 'undefined' || !crypto.subtle) {
-    return 'do_not_verify';
-  }
-  try {
-    const buf = await file.arrayBuffer();
-    const digest = await crypto.subtle.digest('SHA-1', buf);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  } catch {
-    return 'do_not_verify';
-  }
-}
 
 export function validatedAttachment(file: File): ValidatedFile {
   const result = validateFile(file);
@@ -100,19 +86,14 @@ export async function uploadAttachment(
   });
 
   const uploadUrl = String(sign.uploadUrl);
-  const uploadAuthToken = String(sign.uploadAuthToken);
+  const method = String(sign.method || 'PUT');
   const objectKey = String(sign.objectKey);
-
-  const sha1 = await sha1Hex(file);
 
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', uploadUrl, true);
-    xhr.setRequestHeader('Authorization', uploadAuthToken);
-    xhr.setRequestHeader('X-Bz-File-Name', encodeURIComponent(objectKey));
+    xhr.open(method, uploadUrl, true);
     xhr.setRequestHeader('Content-Type', file.type.split(';')[0].trim() || 'application/octet-stream');
     xhr.timeout = 5 * 60 * 1000;
-    xhr.setRequestHeader('X-Bz-Content-Sha1', sha1);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && onProgress) {
         onProgress(Math.round((e.loaded / e.total) * 100));

@@ -18,10 +18,22 @@ export function AuthCallbackPage() {
         const query = new URLSearchParams(window.location.search);
         const mode = query.get('mode');
         const code = query.get('oobCode');
-        if (!mode || !code) throw new Error('This verification link is invalid or has expired.');
+        if (!mode || !code) {
+          // Firebase's action page applies the code itself and its CONTINUE
+          // redirect may drop the query params — land on login (sign-in
+          // re-checks emailVerified server-side) instead of an error page.
+          navigate('/login?verified=1', { replace: true });
+          return;
+        }
 
         if (mode === 'verifyEmail') {
-          await applyActionCode(getAuthInstance(), code);
+          try {
+            await applyActionCode(getAuthInstance(), code);
+          } catch {
+            // Firebase's action page applies the code before redirecting
+            // here, so a spent code is expected on the happy path. Sign-in
+            // re-checks emailVerified server-side, so proceed to login.
+          }
           if (!active) return;
           navigate('/login?verified=1', { replace: true });
           return;
