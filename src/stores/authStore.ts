@@ -252,15 +252,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (!claimed) throw new Error('That username is already taken.');
       await writeUserDoc(user.uid, profile);
     } catch (error) {
+      // Release the claim BEFORE deleting the auth user (rules require the
+      // owner to release), otherwise the username is orphaned forever.
+      await releaseUsername(normalizedUsername).catch(() => undefined);
       await user.delete().catch(() => undefined);
       await firebaseSignOut(auth).catch(() => undefined);
       throw error;
     }
 
-    await sendEmailVerification(user, {
-      url: `${window.location.origin}/auth/callback`,
-      handleCodeInApp: true,
-    });
+    try {
+      await sendEmailVerification(user, {
+        url: `${window.location.origin}/auth/callback`,
+        handleCodeInApp: true,
+      });
+    } catch (verificationError) {
+      // Account + profile exist; the verify page offers resend. Do not fail
+      // signup into an "email already in use" dead end on retry.
+      console.warn('Failed to send verification email during signup:', verificationError);
+    }
     set({ session: user });
     await hydrateProfile(user.uid, set, get, true);
     return { needsVerification: !user.emailVerified };
@@ -292,6 +301,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   signOut: async () => {
     const auth = getAuthInstance();
     const userId = get().profile?.id || get().session?.uid;
+    if (userId) {
+      try {
+        const { unsubscribePush } = await import('../lib/notifications');
+        await unsubscribePush(userId);
+      } catch {
+        // best effort: never block sign-out on push cleanup
+      }
+    }
     if (userId) {
       await markPresenceOffline(userId);
     }
@@ -343,7 +360,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (updates.last_seen !== undefined) patch.lastSeen = updates.last_seen;
     void usernameUpdated;
 
-    await patchUserDoc(userId, patch);
+    try {
+      await patchUserDoc(userId, patch);
+    } catch (patchError) {
+      if (usernameUpdated) {
+        await releaseUsername(patch.username as string).catch(() => undefined);
+      }
+      throw patchError;
+    }
     if (
       updates.username !== undefined &&
       updates.username !== current?.username

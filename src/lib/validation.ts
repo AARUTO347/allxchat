@@ -132,9 +132,9 @@ export function validateFile(file: File): ValidatedFile | string {
     return 'This file type is not supported.';
   }
   if (file.size <= 0) return 'The selected file is empty.';
-  if (file.size > MAX_FILE_SIZE) return 'Files must be 5 MB or smaller.';
+  if (file.size > MAX_FILE_SIZE) return `Files must be ${Math.round(MAX_FILE_SIZE / 1024 / 1024)} MB or smaller.`;
 
-  let mime = file.type.toLowerCase();
+  let mime = file.type.toLowerCase().split(';')[0].trim();
   if (!mime || mime === 'application/octet-stream') {
     const match = Object.entries(FILE_TYPES).find(([, ext]) => ext === extension);
     mime = match?.[0] || '';
@@ -157,11 +157,11 @@ export function validateFile(file: File): ValidatedFile | string {
 }
 
 export function validateAvatar(file: File): string | null {
-  if (!AVATAR_MIME_TYPES.has(file.type.toLowerCase())) {
+  if (!AVATAR_MIME_TYPES.has(file.type.toLowerCase().split(';')[0].trim())) {
     return 'Use a JPG, PNG, GIF, or WebP image.';
   }
   if (file.size <= 0) return 'The selected image is empty.';
-  if (file.size > MAX_AVATAR_SIZE) return 'Profile photos must be 5 MB or smaller.';
+  if (file.size > MAX_AVATAR_SIZE) return `Profile photos must be ${Math.round(MAX_AVATAR_SIZE / 1024 / 1024)} MB or smaller.`;
   return null;
 }
 

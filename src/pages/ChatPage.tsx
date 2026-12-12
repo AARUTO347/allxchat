@@ -66,6 +66,7 @@ function ChatWorkspace({ profile }: { profile: Profile }) {
     incomingCall,
     callModalOpen,
     isIncoming,
+    connectionPhase,
     startCall,
     acceptIncoming,
     rejectIncoming,
@@ -264,7 +265,8 @@ function ChatWorkspace({ profile }: { profile: Profile }) {
             onAccept={() => void acceptIncoming()}
             onReject={() => void rejectIncoming()}
             isIncoming={isIncoming}
-            callType={incomingCall?.type || 'voice'}
+            callType={activeCall?.type || incomingCall?.type || 'voice'}
+            connectionPhase={connectionPhase}
           />
         </Suspense>
       )}

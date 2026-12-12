@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Download, Copy, Check } from 'lucide-react';
 import { Modal } from '../ui/Primitives';
-import { getAttachmentDownloadUrl, getAttachmentUrl } from '../../lib/storage';
+import { downloadAttachment, getAttachmentUrl } from '../../lib/storage';
 import type { ChatMessage } from '../../types/chat';
 import toast from 'react-hot-toast';
 
@@ -105,16 +105,7 @@ export function FileViewerModal({ open, onClose, message }: FileViewerModalProps
     if (!path) return;
     setDownloading(true);
     try {
-      const dlUrl = path.startsWith('data:')
-        ? path
-        : await getAttachmentDownloadUrl(path, name);
-      const a = document.createElement('a');
-      a.href = dlUrl;
-      a.download = name;
-      a.rel = 'noopener noreferrer';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      await downloadAttachment(path, name);
     } catch {
       toast.error('Unable to download this file.');
     } finally {

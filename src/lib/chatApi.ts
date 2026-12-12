@@ -18,7 +18,8 @@ import {
 } from 'firebase/database';
 import { getAuthInstance, getRtdb } from './firebase';
 import { getErrorMessage } from './errors';
-import { sanitizeFileName, sanitizeSearchQuery } from './validation';
+import { MAX_GROUP_TITLE, sanitizeFileName, sanitizeSearchQuery } from './validation';
+import { removeAttachment } from './storage';
 import {
   mapProfile,
   type ChatMessage,
@@ -167,6 +168,11 @@ async function fetchProfiles(ids: string[]): Promise<Map<string, Profile>> {
     }),
   );
   return new Map(entries.filter(Boolean) as Array<[string, Profile]>);
+}
+
+export async function fetchProfileById(id: string): Promise<Profile | null> {
+  if (!id) return null;
+  return (await fetchProfiles([id])).get(id) || null;
 }
 
 function sortSummaries(conversations: Conversation[]): Conversation[] {
@@ -348,6 +354,12 @@ export async function insertMessage(input: InsertMessageInput): Promise<ChatMess
   const recipientCount = Math.max(0, participantList(conversation).length - 1);
 
   const messageId = `msg_${input.clientId}`;
+  // Idempotent retry: if this clientId was already delivered (lost response),
+  // preserve original timestamps, receipts and reactions instead of wiping them.
+  const existingSnap = await get(
+    ref(db, `conversations/${input.conversationId}/messages/${messageId}`),
+  ).catch(() => null);
+  const existing = existingSnap?.exists() ? (existingSnap.val() as MessageDoc) : null;
   const data: MessageDoc = {
     clientId: input.clientId,
     senderId: input.senderId,
@@ -357,11 +369,11 @@ export async function insertMessage(input: InsertMessageInput): Promise<ChatMess
     fileName: input.fileName ? sanitizeFileName(input.fileName) : null,
     fileMime: input.fileMime || null,
     fileSize: input.fileSize || null,
-    recipientCount,
-    createdAt: now,
-    deliveredAtBy: {},
-    readAtBy: {},
-    reactions: {},
+    recipientCount: existing ? Math.max(existing.recipientCount || 0, recipientCount) : recipientCount,
+    createdAt: existing?.createdAt || now,
+    deliveredAtBy: existing?.deliveredAtBy || {},
+    readAtBy: existing?.readAtBy || {},
+    reactions: existing?.reactions || {},
   };
 
   await update(ref(db), {
@@ -520,31 +532,34 @@ export async function createDirectConversation(otherUserId: string): Promise<str
   if (!otherSnap.exists()) throw new Error('That person is no longer available.');
 
   const id = directConversationId(uid, otherUserId);
-  const existing = await get(ref(db, `conversations/${id}`)).catch(() => null);
   const now = new Date().toISOString();
-  if (!existing || !existing.exists()) {
-    const participantIds = [uid, otherUserId].sort();
-    const participants: Record<string, boolean> = {};
-    participantIds.forEach((userId) => {
-      participants[userId] = true;
-    });
-    await set(ref(db, `conversations/${id}`), {
-      isGroup: false,
-      title: null,
-      avatarUrl: null,
-      createdBy: uid,
-      directKey: `direct:${[uid, otherUserId].sort().join(':')}`,
-      participantIds: participants,
-      roles: { [uid]: 'admin', [otherUserId]: 'member' },
-      joinedAt: { [uid]: now, [otherUserId]: now },
-      lastReadAt: { [uid]: now, [otherUserId]: now },
-      lastDeliveredAt: { [uid]: now, [otherUserId]: now },
-      lastMessageAt: now,
-      createdAt: now,
-      updatedAt: now,
-    } satisfies ConversationDoc);
-    await update(ref(db), indexUpdatesFor(participantIds, id));
-  }
+  const participantIds = [uid, otherUserId].sort();
+  const participants: Record<string, boolean> = {};
+  participantIds.forEach((userId) => {
+    participants[userId] = true;
+  });
+  const doc = {
+    isGroup: false,
+    title: null,
+    avatarUrl: null,
+    createdBy: uid,
+    directKey: `direct:${[uid, otherUserId].sort().join(':')}`,
+    participantIds: participants,
+    roles: { [uid]: 'admin', [otherUserId]: 'member' },
+    joinedAt: { [uid]: now, [otherUserId]: now },
+    lastReadAt: { [uid]: now, [otherUserId]: now },
+    lastDeliveredAt: { [uid]: now, [otherUserId]: now },
+    lastMessageAt: now,
+    createdAt: now,
+    updatedAt: now,
+  } satisfies ConversationDoc;
+  // Atomic create-if-absent: concurrent opens can never clobber messages.
+  await runTransaction(ref(db, `conversations/${id}`), (current) => {
+    if (current) return undefined; // abort: conversation already exists
+    return doc;
+  });
+  // Idempotent index repair (covers crash between create and index writes).
+  await update(ref(db), indexUpdatesFor(participantIds, id)).catch(() => {});
   return id;
 }
 
@@ -700,14 +715,26 @@ export async function leaveGroup(conversationId: string): Promise<void> {
     await deleteConversationWithMessages(conversationId);
     return;
   }
-  await update(ref(db), {
+  const updates: Record<string, unknown> = {
     [`conversations/${conversationId}/participantIds/${uid}`]: null,
     [`conversations/${conversationId}/roles/${uid}`]: null,
     [`conversations/${conversationId}/joinedAt/${uid}`]: null,
     [`conversations/${conversationId}/lastReadAt/${uid}`]: null,
     [`conversations/${conversationId}/lastDeliveredAt/${uid}`]: null,
     [`conversations/${conversationId}/updatedAt`]: new Date().toISOString(),
-  } satisfies Record<string, unknown>);
+  };
+  const remainingAdmins = remaining.filter((id) => conversation.roles?.[id] === 'admin');
+  if (conversation.roles?.[uid] === 'admin' && remainingAdmins.length === 0 && remaining.length > 0) {
+    const successor = [...remaining].sort((a, b) => {
+      const ja = conversation.joinedAt?.[a] || '';
+      const jb = conversation.joinedAt?.[b] || '';
+      return ja < jb ? -1 : ja > jb ? 1 : a.localeCompare(b);
+    })[0];
+    if (successor) {
+      updates[`conversations/${conversationId}/roles/${successor}`] = 'admin';
+    }
+  }
+  await update(ref(db), updates);
   await remove(ref(db, `userConversations/${uid}/${conversationId}`));
 }
 
@@ -728,7 +755,8 @@ export async function updateGroup(
   };
   if (changes.title !== undefined) {
     const title = (changes.title || '').trim();
-    if (!title || title.length > 80) throw new Error('Group name must be between 1 and 80 characters');
+    if (!title || title.length > MAX_GROUP_TITLE)
+      throw new Error(`Group name must be between 1 and ${MAX_GROUP_TITLE} characters`);
     updates[`conversations/${conversationId}/title`] = title;
   }
   if (changes.avatarUrl !== undefined) {
@@ -760,6 +788,9 @@ export function subscribeToMessages(
       content: string | null;
       message_type: string;
       file_name: string | null;
+      reactions: Record<string, Record<string, boolean>>;
+      read_count: number;
+      delivered_count: number;
     }>,
   ) => void,
   limitCount = MESSAGE_PAGE_SIZE,
@@ -779,6 +810,9 @@ export function subscribeToMessages(
           content: row.data.content || null,
           message_type: String(row.data.messageType || 'text'),
           file_name: row.data.fileName || null,
+          reactions: row.data.reactions || {},
+          read_count: Object.keys(row.data.readAtBy || {}).length,
+          delivered_count: Object.keys(row.data.deliveredAtBy || {}).length,
         })),
       );
     },
@@ -811,14 +845,17 @@ export async function toggleMessageReaction(
   const messageRef = ref(db, `conversations/${conversationId}/messages/${messageId}`);
   const snap = await get(messageRef);
   if (!snap.exists()) throw new Error('That message is no longer available.');
-  const reacted = Boolean(
-    (snap.val() as MessageDoc)?.reactions?.[emoji]?.[uid],
+  const result = await runTransaction(
+    ref(db, `conversations/${conversationId}/messages/${messageId}/reactions/${emoji}`),
+    (current) => {
+      const obj: Record<string, boolean> = { ...((current as Record<string, boolean> | null) || {}) };
+      if (obj[uid]) delete obj[uid];
+      else obj[uid] = true;
+      return obj;
+    },
   );
-  await update(ref(db), {
-    [`conversations/${conversationId}/messages/${messageId}/reactions/${emoji}/${uid}`]:
-      reacted ? null : true,
-  } satisfies Record<string, unknown>);
-  return !reacted;
+  const after = result.snapshot.val() as Record<string, boolean> | null;
+  return Boolean(after?.[uid]);
 }
 
 export async function deleteMessage(
@@ -834,6 +871,9 @@ export async function deleteMessage(
   const data = snap.val() as MessageDoc;
   if (data.senderId !== uid) throw new Error('You can only delete your own messages.');
   await remove(snap.ref);
+  if (data.filePath?.startsWith('b2:')) {
+    void removeAttachment(data.filePath);
+  }
 }
 
 export async function clearConversationMessages(conversationId: string): Promise<void> {
@@ -842,11 +882,27 @@ export async function clearConversationMessages(conversationId: string): Promise
   const conversation = await getConversation(conversationId);
   if (!conversation) throw new Error('That conversation is no longer available.');
   if (!conversation.participantIds?.[uid]) throw new Error('You are not a participant.');
+  // Collect B2 object paths first so storage objects do not orphan.
+  let b2Paths: string[] = [];
+  try {
+    const snap = await get(ref(db, `conversations/${conversationId}/messages`));
+    if (snap.exists()) {
+      b2Paths = Object.values(snap.val() as Record<string, MessageDoc>)
+        .map((m) => m?.filePath || '')
+        .filter((p) => p.startsWith('b2:'))
+        .slice(0, 500);
+    }
+  } catch {
+    // best-effort collection only
+  }
   await update(ref(db), {
     [`conversations/${conversationId}/messages`]: null,
     [`conversations/${conversationId}/lastMessageAt`]: new Date().toISOString(),
     [`conversations/${conversationId}/updatedAt`]: new Date().toISOString(),
   });
+  if (b2Paths.length > 0) {
+    void Promise.allSettled(b2Paths.map((p) => removeAttachment(p)));
+  }
 }
 export function readUserDocOnce(userId: string): Promise<UserDoc | null> {
   return get(ref(getRtdb(), `users/${userId}`)).then((snapshot) =>

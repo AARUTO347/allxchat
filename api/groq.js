@@ -35,6 +35,22 @@ function isRateLimited(ip) {
   return false;
 }
 
+const FIREBASE_WEB_API_KEY = 'AIzaSyAxuFQi5bSJ-viRUMGmmz9L1jUoEd3MpKw';
+async function verifyFirebaseToken(idToken) {
+  if (!idToken || typeof idToken !== 'string') return null;
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_WEB_API_KEY}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }) },
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data?.users?.[0]?.localId || null;
+  } catch {
+    return null;
+  }
+}
+
 export default async function handler(req, res) {
   const origin = req.headers?.origin || '';
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
@@ -76,13 +92,19 @@ export default async function handler(req, res) {
     return;
   }
 
+  const tokenUid = await verifyFirebaseToken(payload.idToken);
+  if (!tokenUid) {
+    res.status(401).json({ error: 'Unauthenticated.' });
+    return;
+  }
+
   const incomingMessages = Array.isArray(payload.messages) ? payload.messages : [];
   if (incomingMessages.length === 0 || incomingMessages.length > MAX_MESSAGES) {
-    res.status(400).json({ error: 'messages array is required (max 40).' });
+    res.status(400).json({ error: 'messages array is required (max 100).' });
     return;
   }
   for (const m of incomingMessages) {
-    if (!m || (m.role !== 'user' && m.role !== 'assistant' && m.role !== 'system') || typeof m.content !== 'string' || m.content.length > MAX_MESSAGE_CHARS) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string' || m.content.length > MAX_MESSAGE_CHARS) {
       res.status(400).json({ error: 'Invalid message shape.' });
       return;
     }
@@ -106,7 +128,7 @@ export default async function handler(req, res) {
         model: MODEL,
         messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...incomingMessages],
         temperature: payload.temperature ?? 0.7,
-        max_tokens: payload.max_tokens ?? 1024,
+        max_tokens: Math.min(Math.max(Number(payload.max_tokens) || 1024, 1), 2048),
         stream: Boolean(payload.stream),
       }),
     });

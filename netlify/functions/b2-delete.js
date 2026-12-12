@@ -14,6 +14,17 @@ const ALLOWED_ORIGINS = new Set([
 const RTDB_URL = 'https://allxchat-12a8b-default-rtdb.asia-southeast1.firebasedatabase.app';
 const FIREBASE_WEB_API_KEY = 'AIzaSyAxuFQi5bSJ-viRUMGmmz9L1jUoEd3MpKw';
 
+const hits = new Map();
+function isRateLimited(ip) {
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const list = (hits.get(ip) || []).filter((t) => t > windowStart);
+  if (list.length >= 60) return true;
+  list.push(now);
+  hits.set(ip, list);
+  return false;
+}
+
 let b2Auth = null;
 async function authorizeB2() {
   if (b2Auth && b2Auth.expiresAt > Date.now()) return b2Auth;

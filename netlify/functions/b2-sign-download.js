@@ -123,7 +123,10 @@ exports.handler = async (event) => {
   const isMember = await checkMembership(idToken, uid, conversationId);
   if (!isMember) return { statusCode: 403, headers: cors, body: JSON.stringify({ error: 'Not a conversation participant.' }) };
 
-  const disposition = payload.disposition === 'attachment' ? 'attachment' : 'inline';
+  const INLINE_SAFE_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'mp4', 'mov', 'webm', 'mp3', 'wav', 'ogg', 'm4a', 'aac', 'pdf', 'txt', 'csv']);
+  const requestedName = String(payload.fileName || objectKey.split('/').pop() || 'file');
+  const extGuess = requestedName.toLowerCase().split('.').pop() || '';
+  const disposition = payload.disposition === 'inline' && INLINE_SAFE_EXT.has(extGuess) ? 'inline' : 'attachment';
   const fileName = String(payload.fileName || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
 
   let auth;
