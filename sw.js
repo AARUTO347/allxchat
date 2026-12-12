@@ -1,13 +1,93 @@
-/* ALLXCHAT notification service worker.
- * Shows browser notifications triggered by Web Push and in-app messages. */
+/* ALLXCHAT service worker.
+ * - Web Push notifications (when a sender is configured server-side)
+ * - App-shell caching: hashed assets cache-first, navigations network-first
+ *   with cached index.html fallback. API/auth/realtime traffic is never cached.
+ */
 
-self.addEventListener('install', () => {
-  self.skipWaiting();
+const CACHE_NAME = 'allxchat-shell-v2';
+const PRECACHE = ['./index.html', './manifest.webmanifest', './icon-192.png', './favicon.svg'];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE))
+      .catch(() => undefined)
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))),
+      )
+      .then(() => self.clients.claim()),
+  );
 });
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.includes('/.netlify/functions/') || url.pathname.includes('/api/')) return;
+  if (url.pathname.endsWith('/sw.js')) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+          return response;
+        })
+        .catch(async () => {
+          const cached = await caches.match('./index.html');
+          if (cached) return cached;
+          return new Response('ALLXCHAT is offline.', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          });
+        }),
+    );
+    return;
+  }
+
+  if (/\.(?:js|css|woff2?|png|svg|ico|webmanifest)$/.test(url.pathname)) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        const fetched = fetch(request)
+          .then((response) => {
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+          .catch(() => cached);
+        return cached || fetched;
+      }),
+    );
+  }
+});
+
+function scopeUrl(path) {
+  const scope = self.registration.scope; // ends with '/'
+  const clean = String(path || '').replace(/^\/+/, '');
+  const scopePath = new URL(scope).pathname;
+  if (clean === scopePath.replace(/^\/+/, '') || clean.startsWith(scopePath.replace(/^\/+/, ''))) {
+    return new URL(clean, self.location.origin + '/').href;
+  }
+  return new URL(clean, scope).href;
+}
 
 self.addEventListener('push', (event) => {
   let data = {};
@@ -17,32 +97,27 @@ self.addEventListener('push', (event) => {
     data = { body: event.data ? event.data.text() : '' };
   }
   const title = data.title || 'ALLXCHAT';
+  const icon = data.icon ? scopeUrl(data.icon) : scopeUrl('icon-192.png');
   const options = {
     body: data.body || '',
-    icon: data.icon || '/icon-192.png',
-    badge: data.badge || '/icon-192.png',
+    icon,
+    badge: data.badge ? scopeUrl(data.badge) : icon,
     tag: data.tag,
     renotify: true,
     silent: false,
     vibrate: [200, 100, 200],
-    data: { url: data.url || '/chat' },
-    actions: [
-      { action: 'reply', title: 'Reply' },
-      { action: 'mark-read', title: 'Mark as read' },
-    ],
+    data: { url: data.url || 'chat' },
+    actions: [{ action: 'mark-read', title: 'Mark as read' }],
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || '/chat';
+  const targetUrl = scopeUrl(event.notification.data?.url || 'chat');
 
-  if (event.action === 'mark-read') {
-    // Just close the notification; the app will handle read receipts on focus
-    return;
-  }
-
+  // Both body click and "Mark as read" open/focus the conversation; the app
+  // marks messages read when the conversation mounts while visible.
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
