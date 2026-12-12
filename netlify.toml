@@ -34,3 +34,9 @@
   for = "/sw.js"
   [headers.values]
     Cache-Control = "no-cache"
+
+[[scheduled]]
+  name = "allxchat-push-sender"
+  path = "/.netlify/functions/push-sender"
+  # Netlify scheduled functions accept cron expressions; every 2 minutes:
+  schedule = "*/2 * * * *"

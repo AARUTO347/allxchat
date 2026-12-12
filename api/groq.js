@@ -72,12 +72,6 @@ export default async function handler(req, res) {
     return;
   }
 
-  const key = process.env.GROQ_API_KEY;
-  if (!key) {
-    res.status(500).json({ error: 'GROQ_API_KEY is not configured on the server.' });
-    return;
-  }
-
   const rawBody = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
   if (rawBody.length > MAX_BODY_BYTES) {
     res.status(413).json({ error: 'Request body too large.' });
@@ -95,6 +89,12 @@ export default async function handler(req, res) {
   const tokenUid = await verifyFirebaseToken(payload.idToken);
   if (!tokenUid) {
     res.status(401).json({ error: 'Unauthenticated.' });
+    return;
+  }
+
+  const key = process.env.GROQ_API_KEY;
+  if (!key) {
+    res.status(500).json({ error: 'GROQ_API_KEY is not configured on the server.' });
     return;
   }
 

@@ -77,15 +77,6 @@ exports.handler = async (event) => {
     return { statusCode: 429, headers: cors, body: JSON.stringify({ error: 'Too many requests.' }) };
   }
 
-  const key = process.env.GROQ_API_KEY;
-  if (!key) {
-    return {
-      statusCode: 500,
-      headers: cors,
-      body: JSON.stringify({ error: 'GROQ_API_KEY is not configured on the server.' }),
-    };
-  }
-
   const rawBody = event.body || '';
   if (rawBody.length > MAX_BODY_BYTES) {
     return { statusCode: 413, headers: cors, body: JSON.stringify({ error: 'Request body too large.' }) };
@@ -101,6 +92,15 @@ exports.handler = async (event) => {
   const tokenUid = await verifyFirebaseToken(payload.idToken);
   if (!tokenUid) {
     return { statusCode: 401, headers: cors, body: JSON.stringify({ error: 'Unauthenticated.' }) };
+  }
+
+  const key = process.env.GROQ_API_KEY;
+  if (!key) {
+    return {
+      statusCode: 500,
+      headers: cors,
+      body: JSON.stringify({ error: 'GROQ_API_KEY is not configured on the server.' }),
+    };
   }
 
   const incomingMessages = Array.isArray(payload.messages) ? payload.messages : [];
