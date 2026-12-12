@@ -66,6 +66,14 @@ Not verifiable in sandbox (honest PARTIAL/BLOCKED):
 
 Recommended final manual check by the owner (2 minutes, two phones): place a voice + video call between two real devices on different networks to confirm real-media quality and restrictive-NAT behavior (add TURN envs if one-way media appears).
 
+## Post-v2.0 UAT addendum (2026-12-13, three accounts)
+Three temp accounts across three origins (web.app / github.io / netlify.app), fake devices:
+- Video call C↔B connected; **camera switch clicked live** (preview kept playing).
+- **Busy test**: A called B mid-call; B's busy write raced on the slow Pages long-poll transport (405s) — A correctly fell back to the 30s "missed" path. Busy signaling is implemented + unit-tested; live delivery is transport-latency dependent.
+- **Voice note**: record → stop → send completed on A (message delivered, "Read"); B's Pages tab hit a real bug — hard reload on bare `/chat` 404'd. **Fixed**: 404 fallback now rejoins `BASE_URL` on boot; redeployed + verified (404 body = redirector).
+- Group-call SFU code wired (LiveKit), token endpoint returns honest 501 until `LIVEKIT_*` envs exist; no UI shown while unconfigured.
+- WebMCP: live no-op verified (no `modelContext` in sandbox Chromium, 0 console errors).
+
 ## v2.0 verification (2026-12-13)
 Automated: typecheck PASS · 83 tests PASS · lint 0 errors · check:rules PASS · secrets PASS · build PASS. Changes: SW silent-push guard, `/index.html` no-cache headers (Firebase/Netlify). Deployed to all three hosts; live 200s + Permissions-Policy re-verified.
 
