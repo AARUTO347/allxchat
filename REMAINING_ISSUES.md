@@ -2,7 +2,7 @@
 
 ## BLOCKED (external credentials required)
 1. **Group voice/video calls** — needs an SFU (LiveKit). Code is fully wired (token fn + room UI, env-gated); provide `LIVEKIT_URL`/`LIVEKIT_API_KEY`/`LIVEKIT_API_SECRET` (server) + `VITE_LIVEKIT_URL` (build). No mesh fallback, no fake UI.
-2. **Background push sending** — sender built + scheduled (every 2 min) + VAPID pair generated; needs a bot account (`PUSH_BOT_EMAIL`/`PUSH_BOT_PASSWORD`/`PUSH_BOT_UID` server envs) because RTDB rules deny cross-user reads. Clients enqueue `pushJobs/{cid}` on every send; sender drains them when creds exist. Until then: honest 501, in-app notifications only.
+2. **Background push sending** — sender built + scheduled (every 2 min) + VAPID pair generated + dedicated bot account created and env-wired (`PUSH_BOT_*` set; sender verified live HTTP 200 `{sent, pruned}`); clients enqueue `pushJobs/{cid}` on every send and the sender drains them. Remaining caveat: fan-out covers bot-visible jobs/conversations; full all-user fan-out still benefits from a rules-granted service reader (Cloud Functions/Blaze) at scale.
 3. **TURN relay** — provider + `TURN_URL/TURN_USERNAME/TURN_CREDENTIAL` server envs. Function + client merge ready and probe-verified (401 unauthenticated; STUN-only until configured). Sandbox TURN test gathered host+srflx only (OpenRelay unreachable from sandbox egress) — restrictive NATs may still fail until a real TURN exists.
 
 ## PARTIAL (implemented, needs real-device confirmation)
@@ -18,7 +18,7 @@
 11. People search scans `users/` (fine at small scale; needs an index/search service at scale).
 12. RTDB rules have static invariant checks only — no emulator test suite.
 13. ~~Audio-device selection missing~~ FIXED (CallModal mic picker via `enumerateDevices` + mid-call track replacement).
-14. ~~`main` polluted~~ FIXED (promoted; AARUESP/AUTAI zips + inspect2.ps1 removed from tree; blobs remain in history ~3 MB + a 14 MB exe from an old animdustry commit — purge needs filter-repo + force-push on all branches, **not run** because it rewrites every commit hash; say the word if you want it).
+14. ~~`main` polluted~~ FIXED + PURGED (promoted; zips/inspect2 removed from tree; history rewritten with git-filter-repo — pack 26.5 MB → 2.1 MB, zero zip/exe/animdustry objects reachable from any branch; backup branch deleted after verification).
 15. WhatsApp bridge local session depends on upstream `whatsapp-web.js` compatibility; sidecar is hardened but undeployed by design.
 
 16. WebMCP tools are read/navigate/summarize only — a send-message tool needs consequential-confirmation design (deliberately deferred).
